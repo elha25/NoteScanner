@@ -36,7 +36,7 @@ Se [LES_MEG.md](LES_MEG.md) for brukerveiledning og hurtigtaster.
 
 ## Skannerknappen
 
-- **Canon og andre WIA-skannere:** *Flere valg → Koble skannerknappen til NoteScanner*, og velg NoteScanner for
+- **Canon og andre WIA-skannere:** *Flere valg → Koble til skannerknappen*, og velg NoteScanner for
   knappen under *Skanneregenskaper → Hendelser*.
 - **Brother:** knappen går til Brother iPrint&Scan. La den lagre bildene i en mappe, og velg samme mappe under
   *Flere valg → Overvåk mappe*. Se LES_MEG.md.

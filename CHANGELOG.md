@@ -1,5 +1,11 @@
 # Endringer
 
+## 2.3.4
+
+- **Sidefeltet til høyre ble kuttet** med større skrift eller skalering i Windows (125–150 %), og det hjalp ikke å
+  gjøre vinduet større. Nå blir sidefeltet så bredt som innholdet trenger, lange forklaringer brytes over flere
+  linjer, og nedtrekkslistene krever ikke plass til den lengste teksten. Feltet kan også dras bredere.
+
 ## 2.3.3
 
 - **Skarpere visning:** siden i midten viste tynne notelinjer hakkete og prikkete, fordi bildet ble krympet til

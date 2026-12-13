@@ -22,7 +22,7 @@ Er flere skannere koblet til (f.eks. både Canon og Brother), velg den under *Sk
 
 Windows bestemmer hvilket program som starter når du trykker en knapp på skanneren. Canon-programmet tar normalt alle knappene, så du må bytte for den knappen du vil bruke:
 
-1. I NoteScanner: *Flere valg → Koble skannerknappen til NoteScanner* (sier ja til administrator-spørsmålet). Da står NoteScanner i lista over programmer skanneren kan starte.
+1. I NoteScanner: *Flere valg → Koble til skannerknappen* (sier ja til administrator-spørsmålet). Da står NoteScanner i lista over programmer skanneren kan starte.
 2. Åpne **Kontrollpanel → Enheter og skrivere** (eller søk etter «Skannere og kameraer»).
 3. Høyreklikk skanneren (f.eks. **CanoScan LiDE 300**) **→ Skanneregenskaper → fanen Hendelser**.
 4. Velg knappen i lista (f.eks. COPY), velg **Start dette programmet: NoteScanner**, OK.
@@ -60,7 +60,7 @@ Velg under *Skanning → Resultat*:
 - **Svart-hvitt:** ren svart/hvitt i 600 dpi i PDF-en. Skarpest utskrift og minst fil, rundt 100 kB per side. Lurt for store bøker. Skanneren skanner i gråtone, og appen gjør om til svart/hvitt etterpå, fordi det blir skarpere enn skannerens egen svart/hvitt-modus.
 - **Farge:** for noter med farger. Største filer.
 
-Bytter du resultat, endres siden du ser på med en gang. *Flere valg → Bruk resultat og svarthet på alle sider* gjør det samme for alle sidene i lista.
+Bytter du resultat, endres siden du ser på med en gang. *Flere valg → Bruk resultat på alle sider* (også svartheten) gjør det samme for alle sidene i lista.
 
 ## Raskere skanning: begrens skanneområdet
 
@@ -96,7 +96,7 @@ Tips:
 - Trykk boka godt ned mot glasset. Skyggen fra bokryggen fjernes automatisk når den ligger i margen. Ligger skyggen inne over notene, kan det bli en grå stripe igjen. Da kan du beskjære for hånd (dra med musa og trykk Enter).
 - Du kan skanne videre mens boka lagres. Fremdriften står nederst i vinduet.
 - Lukker du appen midt i, hentes sidene fram neste gang.
-- Har tekstlesingen bommet på noen sider, bruk *Flere valg → Les tittel og stemme på alle sider på nytt*. Navn du har skrevet selv beholdes. På en enkelt side trykker du T. Inni en bok endrer det bare bokmerkene, ikke bokas tittel.
+- Har tekstlesingen bommet på noen sider, bruk *Flere valg → Les alle titler på nytt*. Navn du har skrevet selv beholdes. På en enkelt side trykker du T. Inni en bok endrer det bare bokmerkene, ikke bokas tittel.
 - Sider der tekstlesingen feilet, er merket med «Tekstlesing feilet» i lista.
 
 ## Slik jobber du

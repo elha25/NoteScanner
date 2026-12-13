@@ -398,6 +398,8 @@ def card(title: str | None = None, right: QWidget | None = None, margins=(16, 14
 def small_label(text: str) -> QLabel:
     lbl = QLabel(text)
     lbl.setObjectName("muted")
+    if len(text) > 34:
+        lbl.setWordWrap(True)    # lange forklaringer brytes i stedet for å gjøre sidefeltet bredere
     return lbl
 
 
@@ -1315,6 +1317,7 @@ class MainWindow(QMainWindow):
         self.split_hint.setWordWrap(True)
         scl.addWidget(self.split_hint)
         g4 = QGridLayout()
+        g4.setColumnStretch(1, 1)       # nedtrekkslistene får plassen, ikke merkelappene
         g4.setHorizontalSpacing(10)
         g4.setVerticalSpacing(8)
         self.dpi = QComboBox()
@@ -1385,6 +1388,7 @@ class MainWindow(QMainWindow):
         orow.addWidget(b_open)
         svl.addLayout(orow)
         g2 = QGridLayout()
+        g2.setColumnStretch(1, 1)       # nedtrekkslistene får plassen, ikke merkelappene
         g2.setHorizontalSpacing(10)
         g2.setVerticalSpacing(8)
         self.pattern = QComboBox()
@@ -1404,7 +1408,9 @@ class MainWindow(QMainWindow):
         self.pagesize_hint.setObjectName("hint")
         self.pagesize_hint.setWordWrap(True)
         svl.addWidget(self.pagesize_hint)
-        self.clear_after = QCheckBox(f"Flytt lagrede dokumenter til «Lagret nylig» ({ARCHIVE_DAYS} dager)")
+        self.clear_after = QCheckBox("Flytt lagrede til «Lagret nylig»")
+        self.clear_after.setToolTip(f"Lagrede dokumenter tas ut av lista og ligger i «Lagret nylig» i {ARCHIVE_DAYS} "
+                                    "dager før de slettes (PDF-ene røres ikke)")
         self.clear_after.setToolTip("Lagrede stykker forsvinner fra lista, men kan åpnes eller hentes tilbake "
                                     f"fra «Lagret nylig» nederst til venstre i {ARCHIVE_DAYS} dager.")
         svl.addWidget(self.clear_after)
@@ -1412,6 +1418,7 @@ class MainWindow(QMainWindow):
 
 
         self.more = Collapsible("Flere valg")
+        self.more.toggled.connect(lambda _on: QTimer.singleShot(0, self._fit_side))
         ml = self.more.body_lay
         ml.addWidget(small_label("Gjør automatisk på nye sider"))
         self.auto_deskew = QCheckBox("Rett opp skjeve sider")
@@ -1432,6 +1439,7 @@ class MainWindow(QMainWindow):
         b_resplit.clicked.connect(self.resplit_all)
         ml.addWidget(b_resplit)
         g3 = QGridLayout()
+        g3.setColumnStretch(1, 1)       # nedtrekkslistene får plassen, ikke merkelappene
         g3.setHorizontalSpacing(10)
         g3.setVerticalSpacing(8)
         self.margin = QDoubleSpinBox()
@@ -1446,13 +1454,13 @@ class MainWindow(QMainWindow):
         g3.addWidget(small_label("Svarthet (0–10)"), 1, 0)
         g3.addWidget(self.strength, 1, 1)
         ml.addLayout(g3)
-        b_all = QPushButton("  Bruk resultat og svarthet på alle sider")
+        b_all = QPushButton("  Bruk resultat på alle sider")
         b_all.setIcon(icons.icon("apply", C["text"], 16))
         b_all.setCursor(Qt.PointingHandCursor)
         b_all.setToolTip("Forbedrer alle sidene på nytt med valgene over, f.eks. etter å ha byttet til svart-hvitt")
         b_all.clicked.connect(self.apply_to_all)
         ml.addWidget(b_all)
-        b_read = QPushButton("  Les tittel og stemme på alle sider på nytt")
+        b_read = QPushButton("  Les alle titler på nytt")
         b_read.setIcon(icons.icon("text", C["text"], 16))
         b_read.setCursor(Qt.PointingHandCursor)
         b_read.setToolTip("Leser tittelfeltet på alle sidene i lista på nytt. Navn du har skrevet selv beholdes.")
@@ -1476,7 +1484,7 @@ class MainWindow(QMainWindow):
         ml.addSpacing(6)
         ml.addWidget(small_label(f"NoteScanner {APP_VERSION}"))
         if sys.platform == "win32":
-            b_btn = QPushButton("  Koble skannerknappen til NoteScanner")
+            b_btn = QPushButton("  Koble til skannerknappen")
             b_btn.setIcon(icons.icon("scan", C["text"], 16))
             b_btn.setToolTip("Gjør at knappen på skanneren kan starte NoteScanner (Windows spør om "
                              "administrator-tillatelse). Velg deretter NoteScanner under Skanneregenskaper → Hendelser.")
@@ -1497,11 +1505,16 @@ class MainWindow(QMainWindow):
         sl.addWidget(self.more)
         sl.addStretch(1)
 
+        # Nedtrekkslister skal ikke kreve plass til den lengste teksten (lista viser hele teksten når den åpnes)
+        for cb in side.findChildren(QComboBox):
+            cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(8)
         scroll = QScrollArea()
         scroll.setWidget(side)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._side, self._side_scroll = side, scroll
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
@@ -1512,7 +1525,8 @@ class MainWindow(QMainWindow):
         self.b_save_all.clicked.connect(self.save_all)
         rl.addWidget(self.b_save_all)
         right.setMinimumWidth(372)
-        right.setMaximumWidth(420)
+        right.setMaximumWidth(620)           # kan dras bredere med skillelinja
+        self._right = right
 
         split = QSplitter()
         split.setHandleWidth(14)
@@ -3315,6 +3329,19 @@ class MainWindow(QMainWindow):
         if event:
             self.raise_to_front()
             self.scan_page(device)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        QTimer.singleShot(0, self._fit_side)
+
+    def _fit_side(self):
+        """Sidefeltet skal aldri være smalere enn innholdet – med stor skrift eller skalering i Windows ble det
+        ellers kuttet til høyre, uansett hvor stort vinduet var."""
+        side, scroll = getattr(self, "_side", None), getattr(self, "_side_scroll", None)
+        if side is None:
+            return
+        need = side.minimumSizeHint().width() + scroll.verticalScrollBar().sizeHint().width() + 6
+        self._right.setMinimumWidth(max(372, min(need, 620)))
 
     def closeEvent(self, e):
         srv = getattr(self, "_server", None)
