@@ -135,3 +135,24 @@ def test_file_dpi(tmp_path):
         Image.fromarray(arr).save(f, **kw)
         assert file_dpi(str(f)) == want, name
     assert file_dpi(str(tmp_path / "finnes-ikke.png")) is None
+
+
+def test_resplit_existing_pages(qapp, home, monkeypatch):
+    """Sider som ble skannet før delingen virket, kan deles i ettertid (Flere valg → Del alle sider i sanger)."""
+    from PySide6.QtWidgets import QMessageBox
+    from tests.synth import make_songbook_page
+    w = _window(monkeypatch, QMessageBox.No)
+    assert _pump(qapp, lambda: w._session_ready, 20)
+    w.split_songs.setChecked(False)                 # som en gammel versjon: ingen deling ved skanning
+    page = scanned(make_songbook_page(300), 300, canvas_mm=(216, 152), offset_mm=(3, 2))
+    w.import_file(_write(str(home), "bok.png", page))
+    w.import_file(_write(str(home), "vanlig.png", scanned(make_page(300, systems=6), 300)))
+    assert _pump(qapp, lambda: len(w.pages) == 2 and all(p.ocr_state != "pending" for p in w.pages))
+    w.split_songs.setChecked(True)
+    w.resplit_all()
+    assert _pump(qapp, lambda: getattr(w, "_resplit_stats", None) is None and w.proc_thread.q.empty()
+                 and all(p.ocr_state != "pending" for p in w.pages))
+    assert len(w.pages) == 4                        # 3 sanger + den vanlige siden (ikke delt)
+    assert w.pages[0].history, "første del skal kunne angres tilbake til hele siden"
+    w._session_ready = False
+    w.close()

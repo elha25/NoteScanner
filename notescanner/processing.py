@@ -371,15 +371,73 @@ def _has_staff(lines: np.ndarray, dpi: int, s: float) -> bool:
     return False
 
 
+def _centered_heading(ink_band: np.ndarray, dpi: int, sx0: int, sx1: int):
+    """Er båndet en midtstilt overskrift («12. Deilig er jorden»)? Teksten deles i grupper med minst 8 mm luft
+    imellom. Én gruppe må stå midt over notene, være 15 mm – 75 % av notebredden og ha det meste av blekket;
+    annen tekst i båndet kan bare stå ute ved sidene (stemme til venstre, komponist til høyre).
+    Sangtekst, dynamikk og noter over et system er spredt over hele bredden.
+    Svar: (x0, x1) for overskriften, eller None."""
+    colsum = (ink_band > 0).sum(axis=0)
+    cols = np.where(colsum > 0)[0]
+    if len(cols) == 0:
+        return None
+    gap = mm_to_px(8, dpi)
+    groups, start = [], cols[0]
+    for a, b in zip(cols[:-1], cols[1:]):
+        if b - a > gap:
+            groups.append((start, a))
+            start = b
+    groups.append((start, cols[-1]))
+    sw, sc = sx1 - sx0, (sx0 + sx1) / 2
+    total = float(colsum.sum())
+    for g0, g1 in groups:
+        w = g1 - g0
+        if abs((g0 + g1) / 2 - sc) > 0.1 * sw or not mm_to_px(15, dpi) <= w <= 0.75 * sw:
+            continue
+        if colsum[g0:g1 + 1].sum() < 0.6 * total:
+            continue
+        others = [(a, b) for a, b in groups if (a, b) != (g0, g1)]
+        if all(b < sx0 + 0.3 * sw or a > sx1 - 0.3 * sw for a, b in others):
+            return g0, g1
+    return None
+
+
+def _numbered(ink_band: np.ndarray, g0: int, g1: int) -> bool:
+    """Ser overskriften ut som «12. Tittel»: minst to ord, og det første er kort (et nummer med punktum)?
+    «Andante», «Trio», «Allegro moderato» o.l. midt i en sang har ett ord eller et langt første ord."""
+    band = ink_band[:, g0:g1 + 1] > 0
+    rows = np.where(band.any(axis=1))[0]
+    cols = np.where(band.any(axis=0))[0]
+    if len(rows) == 0 or len(cols) == 0:
+        return False
+    h = rows[-1] - rows[0] + 1
+    words, start = [], cols[0]
+    for a, b in zip(cols[:-1], cols[1:]):
+        if b - a > 0.3 * h:
+            words.append((start, a))
+            start = b
+    words.append((start, cols[-1]))
+    first = words[0][1] - words[0][0] + 1
+    return len(words) >= 2 and 0.3 * h <= first <= 2.4 * h
+
+
 def song_splits(img: np.ndarray, dpi: int = 300) -> list[int]:
-    """Rader der en ny sang begynner midt på siden (to korte sanger på samme bokside).
+    """Rader der en ny sang begynner midt på siden (flere korte sanger på samme bokside).
 
     Et vanlig mellomrom mellom to notesystemer er under ~1 cm. Mellom to sanger står nummer, tittel,
-    stemme og komponist – et bredt felt (≥ 18 mm) med tekst som er mye høyere enn linjeavstanden.
+    stemme og komponist – et bredt felt med tekst som er høyere enn linjeavstanden. To måter å kjenne det igjen:
+      A) feltet er ≥ 18 mm og mye bredere enn vanlig på siden, med høy tekst (stykker med mange systemer);
+      B) feltet er ≥ 15 mm og har en midtstilt overskrift (sangbøker med mange korte sanger per side, der de
+         fleste mellomrommene er sangskifter – da sier ikke det vanlige mellomrommet noe).
     Svaret er radene det skal deles på (midt i det tomme båndet over den nye sangens overskrift).
     """
     if _tiny(img):
         return []
+    if dpi > 330:
+        # i 300 dpi: mindre papirstruktur og JPEG-støy i blekkmasken, og raskere
+        f = 300 / dpi
+        small = cv2.resize(to_gray(img), None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+        return [int(round(y / f)) for y in song_splits(small, 300)]
     staves, s = find_staves(img, dpi)
     if len(staves) < 2 or s <= 0:
         return []
@@ -394,10 +452,18 @@ def song_splits(img: np.ndarray, dpi: int = 300) -> list[int]:
     blank = max(2, mm_to_px(1.2, dpi))
     gaps = [b0 - a1 for (_, a1), (b0, _) in zip(staves[:-1], staves[1:])]
     normal = float(np.median(gaps)) if len(gaps) >= 2 else 0.0
-    out = []
+    # notesystemenes bredde (for å se om en overskrift står midt over notene)
+    st_cols = np.where((lines[staves[0][0]:staves[0][1] + 1] > 0).sum(axis=0) > 0)[0]
+    sx0, sx1 = (int(st_cols.min()), int(st_cols.max())) if len(st_cols) else (0, img.shape[1])
+    # se bort fra blekk langt utenfor notene (papirkant, skygge, nabosiden) – det binder ellers alt sammen
+    pad = mm_to_px(5, dpi)
+    ink[:, :max(0, sx0 - pad)] = 0
+    ink[:, sx1 + pad:] = 0
+    out, loose = [], []     # loose: B-overskrifter uten nummer – godtas bare hvis siden har flere av dem
     for (_, a1), (b0, _) in zip(staves[:-1], staves[1:]):
-        # mye større mellomrom enn ellers på siden (overskriften til en ny sang), ikke bare luftig sats
-        if b0 - a1 < min_gap or b0 - a1 < 1.8 * normal or (not normal and b0 - a1 < mm_to_px(25, dpi)):
+        # A: mye større mellomrom enn ellers på siden (overskriften til en ny sang), ikke bare luftig sats
+        wide = not (b0 - a1 < min_gap or b0 - a1 < 1.8 * normal or (not normal and b0 - a1 < mm_to_px(25, dpi)))
+        if not wide and b0 - a1 < mm_to_px(15, dpi):
             continue
         m = int(round(s))
         if _has_staff(lines6[a1 + m:b0 - m], dpi, s):
@@ -422,8 +488,22 @@ def song_splits(img: np.ndarray, dpi: int = 300) -> list[int]:
             else:
                 merged.append(r)
         hang = merged[0][1] if merged and merged[0][0] <= mm_to_px(1, dpi) else 0
-        title = [r for r in merged if r[0] > hang and 2.8 * s <= r[1] - r[0] <= 12 * s
-                 and not _has_staff(lines6[a1 + r[0]:a1 + r[1]], dpi, s)]   # ikke et notesystem vi ikke fant
+        title, numbered = [], True
+        if wide:
+            title = [r for r in merged if r[0] > hang and 2.8 * s <= r[1] - r[0] <= 12 * s
+                     and not _has_staff(lines6[a1 + r[0]:a1 + r[1]], dpi, s)]   # ikke et notesystem vi ikke fant
+        if not title:
+            # B: overskrift med luft over seg (ikke sangtekst rett under systemet), midtstilt, ikke et system
+            lo, hi = max(mm_to_px(2.2, dpi), 1.6 * s), min(12 * s, mm_to_px(9, dpi))
+            end = b0 - a1
+            title = [r for r in merged if r[0] > hang and r[0] - hang >= mm_to_px(3, dpi)
+                     and end - r[1] >= mm_to_px(2, dpi)          # luft under også: ikke noter over neste system
+                     and lo <= r[1] - r[0] <= hi
+                     and not _has_staff(lines6[a1 + r[0]:a1 + r[1]], dpi, s)
+                     and _centered_heading(ink[a1 + r[0]:a1 + r[1]], dpi, sx0, sx1)]
+            if title:
+                band = ink[a1 + title[0][0]:a1 + title[0][1]]
+                numbered = _numbered(band, *_centered_heading(band, dpi, sx0, sx1))
         if not title:
             continue
         # del i det største tomme båndet over overskriften (dynamikk o.l. under systemet over blir med opp)
@@ -435,7 +515,11 @@ def song_splits(img: np.ndarray, dpi: int = 300) -> list[int]:
                 best, cut = g1 - g0, (g0 + g1) // 2
         if cut is None or best < blank:
             continue
-        out.append(int(a1 + cut))
+        (out if numbered else loose).append(int(a1 + cut))
+    # Midtstilte overskrifter uten nummer: bare når det er flere sangskifter på siden (et enkelt midtstilt
+    # «Andante» eller «Trio» i en sang skal ikke dele den)
+    if len(loose) >= 2:
+        out = sorted(out + loose)
     return out
 
 

@@ -25,7 +25,8 @@ from notescanner.ocr import Line, nice_title, parse
     ("O'BRIEN'S MARCH", "O'Brien's March"),
     ("II. ANDANTE", "II. Andante"),
     ("76 TROMBONES", "76 Trombones"),
-    ("12. Deilig er jorden", "Deilig er jorden"),
+    ("12. Deilig er jorden", "12. Deilig er jorden"),     # sangnummeret beholdes (sangbøker)
+    ("139. Rett som ørnen stiger", "139. Rett som ørnen stiger"),
     ("MARCH‐JOYFUL HEART", "March - Joyful Heart"),
 ])
 def test_nice_title(raw, want):

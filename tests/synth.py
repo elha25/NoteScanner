@@ -80,6 +80,39 @@ def make_page(dpi: int = 300, size_mm=(210, 297), title="Bjelleklang", part="2. 
     return np.array(img)
 
 
+def make_songbook_page(dpi: int = 300, songs=((1, "Alltid glad", 1), (2, "Sang om sommer", 3),
+                                                 (3, "Vise ved fjorden", 2)),
+                       size_mm=(210, 148), staff_space_mm: float = 1.4, song_gap_mm: float = 23.0,
+                       system_gap_mm: float = 8.5, lyrics: bool = False, heading_mm: float = 3.6,
+                       centered_label: str | None = None, seed: int = 1) -> np.ndarray:
+    """Sangbok-side: flere korte sanger med midtstilt «nr. Tittel» (liten skrift) over hver, som i lommebøker
+    for korps. lyrics=True: en linje sangtekst under hvert system. centered_label: tekst midt i mellomrommet
+    mellom 1. og 2. system i første sang (f.eks. «Andante») – skal ikke dele siden."""
+    rng = np.random.default_rng(seed)
+    w, h = mm(size_mm[0], dpi), mm(size_mm[1], dpi)
+    img = Image.new("L", (w, h), 255)
+    d = ImageDraw.Draw(img)
+    s = staff_space_mm / 25.4 * dpi
+    x0, x1 = mm(18, dpi), w - mm(18, dpi)
+    lw = max(1, int(round(dpi / 300)))
+    y = mm(8, dpi)
+    for k, (num, title, nsys) in enumerate(songs):
+        if k:
+            y += mm(song_gap_mm - system_gap_mm, dpi) - mm(heading_mm * 1.6, dpi)
+        _text(d, (w / 2, y), f"{num}. {title}", mm(heading_mm * 1.35, dpi), anchor="mt")
+        y += mm(heading_mm * 1.6 + 6, dpi)
+        for n in range(nsys):
+            _system(d, x0, x1, y, s, rng, line_w=lw)
+            if lyrics:
+                _text(d, (x0 + mm(8, dpi), y + 4 * s + mm(2.5, dpi)),
+                      "Her er en lang linje med sangtekst som går under hele notesystemet fra start til slutt",
+                      mm(3.2, dpi))
+            if centered_label and k == 0 and n == 0:
+                _text(d, (w / 2, y + 4 * s + mm(5, dpi)), centered_label, mm(heading_mm * 1.35, dpi), anchor="mt")
+            y += int(4 * s) + mm(system_gap_mm + (14 if centered_label and k == 0 and n == 0 else 0), dpi)
+    return np.array(img)
+
+
 # ------------------------------------------------------------------ «skanner-effekter»
 def scanned(page: np.ndarray, dpi: int = 300, canvas_mm=None, offset_mm=(8, 8), angle: float = 0.0,
             paper: int = 238, ink_floor: int = 25, noise: float = 3.0, faint: float = 1.0,

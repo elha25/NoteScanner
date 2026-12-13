@@ -39,6 +39,9 @@ class Line:
         return self.x + self.w / 2
 
 
+_SONG_NO_RE = re.compile(r"^\d{1,3}\.\s*[A-Za-zÆØÅæøåÄÖÜäöüÉé]")
+
+
 @dataclass
 class Suggestion:
     title: str = ""
@@ -61,7 +64,11 @@ class Suggestion:
             # avstanden mellom notelinjene: i A5-bøker og på A4-ark er tittelen 2,5–4 ganger så høy,
             # mens tempo, stemme og komponist er rundt én til to ganger.
             big = self.title_mm >= 4.5 or (self.staff_mm > 0 and self.title_mm >= 2.5 * self.staff_mm)
-            return big and self.header_mm >= 10.0
+            if big and self.header_mm >= 10.0:
+                return True
+            # Nummererte sanger i lommebøker («12. Deilig er jorden»): liten overskrift og lavt felt, men
+            # nummeret foran tittelen sier at en ny sang begynner
+            return bool(_SONG_NO_RE.match(self.title)) and self.title_mm >= 2.5 and self.header_mm >= 6.0
         return self.header_mm >= 30.0  # uten OCR: bare et høyt, tomt-for-noter felt øverst
 
 
@@ -557,7 +564,6 @@ def nice_title(raw: str) -> str:
     «Song Arrangenient - and Hear!» -> «Song Arrangement - and Hear!», «No. 40 SONG …» -> «Song …»."""
     t = _join_spaced(_clean(raw))
     t = re.sub(r"^(no\.?|nr\.?)\s*\d+[a-z]?\b\.?\s*", "", t, flags=re.I)      # sidenummer i boka
-    t = re.sub(r"^\d{1,3}\.\s+(?=[A-ZÆØÅ])", "", t)
     # stemmen foran tittelen («2nd CORNET Bb TRANSCRIPTION—…»)
     m = _PART_PREFIX_RE.match(t)
     if m and _has_part_marker(m) and len(t) > m.end() + 3:
@@ -835,10 +841,6 @@ def parse(lines: list[Line], width: float) -> Suggestion:
                 parts.append(o)
         parts.sort(key=lambda l: (round(l.y / max(1.0, best.h)), l.x))
         txt = " ".join(p.text for p in parts)
-        ws0 = sorted(parts[0].words or [], key=lambda q: q[0])
-        if len(ws0) >= 2 and re.fullmatch(r"\d{1,3}\.?", ws0[0][4]) and txt.startswith(ws0[0][4]) and \
-                ws0[1][0] - (ws0[0][0] + ws0[0][2]) > 0.9 * parts[0].h:
-            txt = txt[len(ws0[0][4]):].lstrip()
         # sjangeren på egen linje rett over («SELECTION» / «CHORUS TIME No. 1»)
         top = parts[0]
         for j, o in enumerate(lines):

@@ -83,7 +83,9 @@ Appen ser på hvor stor tittelen er i forhold til avstanden mellom notelinjene, 
 
 Titler skrives i samme stil overalt: «MARCH—BEYOND THE BLUE» blir **March - Beyond the Blue**, og «SONG ARRANGEMENT—YES, JESUS LOVES ME» blir **Song Arrangement - Yes, Jesus Loves Me**. Sidenummeret i boka («No. 47») tas bort, og typiske lesefeil i sjangerordet («Arrangenient») rettes. Komponisten høyre for tittelen («Captain DEAN GOFFIN») blir ikke med i tittelen.
 
-**To sanger på samme bokside:** Står en kort sang og starten på neste sang på samme side, deler appen siden i to – én side i lista per sang, hver med sitt bokmerke. Du trenger ikke skanne siden to ganger. Kan slås av under *Flere valg → Del sider med flere sanger*.
+**Flere sanger på samme bokside:** Står to eller flere sanger på samme side (også lommebøker med mange korte, nummererte sanger), deler appen siden – én side i lista per sang, hver med sitt bokmerke, f.eks. «12. Deilig er jorden». Sangnummeret blir med i navnet. Du trenger ikke skanne siden flere ganger. Kan slås av under *Flere valg → Del sider med flere sanger*.
+
+**Del i ettertid:** Sider som ble skannet før (eller som ikke ble delt), deles med **K** (siden du står på) eller *Flere valg → Del alle sider i sanger på nytt*. Ctrl+Z på en delt side gir hele siden tilbake.
 
 **Nabosiden i boka:** Kommer en stripe av forrige eller neste side med i skannet, tar auto-crop den bort. Appen ser etter bretten mellom sidene (en mørk linje eller skygge), eller noter som er kuttet av kanten av skannet med et bredt tomrom imellom.
 
@@ -137,6 +139,7 @@ Det du har rettet selv, endrer appen aldri.
 | N / M | Del her / slå sammen med forrige |
 | F | Fold sammen / ut dokumentet du står i |
 | Ctrl+J | Lim siden under siden over til ett bilde (hvis appen har delt én bokside i to ved en feil) |
+| K | Del siden i sanger – én side per sang (når flere sanger står på samme bokside) |
 | Ctrl+← / Ctrl+→ | Fold sammen / ut alle dokumenter |
 | Ctrl+↑ / Ctrl+↓ | Flytt side |
 | Ctrl+Z | Angre (per side) |

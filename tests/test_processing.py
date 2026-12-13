@@ -135,3 +135,32 @@ def test_black_page_is_fast():
     t0 = time.time()
     P.deskew(img, DPI)
     assert time.time() - t0 < 2.0
+
+
+@pytest.mark.parametrize("dpi", [300, 600])
+def test_songbook_page_with_small_numbered_headings_is_split(dpi):
+    """Lommebok for korps: 3 sanger per side, overskrift «2. Tittel» bare ~3,5 mm høy (feil før 2.3.2)."""
+    from tests.synth import make_songbook_page
+    img = scanned(make_songbook_page(dpi), dpi, canvas_mm=(216, 152), offset_mm=(3, 2))
+    assert len(P.song_splits(img, dpi)) == 2
+
+
+def test_songbook_page_of_one_staff_songs_is_split():
+    from tests.synth import make_songbook_page
+    songs = [(k, t, 1) for k, t in enumerate(["Fjell og fjord", "Morgensang", "Kveldsbønn", "Hjemlengsel"], 1)]
+    img = scanned(make_songbook_page(DPI, songs), DPI, canvas_mm=(216, 152), offset_mm=(3, 2))
+    assert len(P.song_splits(img, DPI)) == 3
+
+
+def test_songbook_lyrics_are_not_headings():
+    """Sangtekst under hvert system (hele bredden) er ikke en ny sang."""
+    from tests.synth import make_songbook_page
+    img = make_songbook_page(DPI, songs=[(5, "Lang salme", 4)], lyrics=True, system_gap_mm=16)
+    assert P.song_splits(img, DPI) == []
+
+
+def test_centered_label_in_one_gap_does_not_split():
+    """«Andante» midt på i ett luftig mellomrom i en sang er ikke en ny sang."""
+    from tests.synth import make_songbook_page
+    img = make_songbook_page(DPI, songs=[(5, "Lang salme", 4)], centered_label="Andante")
+    assert P.song_splits(img, DPI) == []

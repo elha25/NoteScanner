@@ -241,16 +241,7 @@ def read_image(path: str):
 
 
 def image_dpi(path: str, default: int) -> int:
-    try:
-        from PIL import Image
-        with Image.open(path) as im:
-            d = im.info.get("dpi")
-            # Mange programmer skriver 72 eller 96 dpi uansett. Stoler vi på det, blir PDF-siden enorm.
-            if d and 150 <= d[0] <= 1200:
-                return int(round(d[0]))
-    except Exception:  # noqa: BLE001
-        pass
-    return default
+    return file_dpi(path) or default
 
 
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
@@ -282,6 +273,10 @@ def same_title(a: str, b: str) -> bool:
     """Er dette samme sang? Tåler små lesefeil og «(forts.)»."""
     def norm(t):
         return re.sub(r"[^a-zæøåäöü0-9]", "", _CONT_RE.sub("", t or "").lower())
+    # nummererte sanger: «9. Jesus, det eneste» og «10. Jesus, det eneste» er to sanger (to satser i boka)
+    ma, mb = re.match(r"\s*(\d{1,3})\.", a or ""), re.match(r"\s*(\d{1,3})\.", b or "")
+    if ma and mb and ma.group(1) != mb.group(1):
+        return False
     na, nb = norm(a), norm(b)
     if len(na) < 3 or len(nb) < 3:
         return False
@@ -333,6 +328,24 @@ def process_scan(img: np.ndarray, dpi: int, o: dict) -> dict:
     first = results[0]
     first["extra"] = results[1:]       # flere sanger på samme bokside -> én side i lista per sang
     return first
+
+
+def resplit(page_id: int, orig: bytes, dpi: int, o: dict) -> dict:
+    """Del en side som allerede ligger i lista i én side per sang (fra hele skannet, `Page.orig`)."""
+    res = {"resplit": page_id, "parts": [], "dpi": dpi}
+    try:
+        img = proc.decode(orig)
+        if o["mode"] != "color" and img.ndim == 3:
+            img = proc.to_gray(img)
+        cuts = proc.song_splits(img, dpi)
+        if cuts:
+            ys = [0] + cuts + [img.shape[0]]
+            parts = [img[a:b] for a, b in zip(ys[:-1], ys[1:])]
+            notes = [f"delt i {len(parts)} sanger"]
+            res["parts"] = [r for r in (_finish_part(pt, dpi, o, notes, True) for pt in parts) if r is not None]
+    except Exception as e:  # noqa: BLE001
+        res["error"] = str(e)
+    return res
 
 
 def _finish_part(img: np.ndarray, dpi: int, o: dict, notes: list, drop_blank: bool = False) -> dict | None:
@@ -812,7 +825,13 @@ class ProcessThread(QueueThread):
     def add(self, opts: dict, img=None, dpi: int = 300, path: str = ""):
         self.q.put({"img": img, "dpi": dpi, "path": path, "opts": opts})
 
+    def add_resplit(self, opts: dict, page_id: int, orig: bytes, dpi: int):
+        self.q.put({"resplit": page_id, "orig": orig, "dpi": dpi, "opts": opts})
+
     def work(self, job):
+        if "resplit" in job:
+            self.done.emit(resplit(job["resplit"], job["orig"], job["dpi"], job["opts"]))
+            return
         res = {"source": job["path"], "scan_s": job["opts"].get("scan_s"), "area_name": job["opts"].get("area_name"),
                "replace_id": job["opts"].get("replace_id")}
         try:
@@ -1034,6 +1053,8 @@ class MainWindow(QMainWindow):
         act("import", "Importer bilder …", self.import_dialog, "Ctrl+O", "import")
         act("rescan", "Skann denne siden på nytt – det nye skannet erstatter siden", self.rescan_page,
             "Shift+Space", "scan")
+        act("resplit", "Del siden i sanger – én side per sang når flere sanger står på samme bokside",
+            self.resplit_current, "K", "cutpage")
         act("autocrop", "Auto-crop – beskjær til noter og tekst med marg", self.do_autocrop, "A", "autocrop")
         act("crop", "Beskjær til området du har markert", self.do_crop_selection, "Return", "select")
         act("resetcrop", "Tilbakestill beskjæring – vis hele skannet igjen", self.do_reset_crop, "O", "fit")
@@ -1194,8 +1215,8 @@ class MainWindow(QMainWindow):
             a.setIcon(icons.icon("up" if a is self.a_prev else "down", C["text"], 19))
             bar.addWidget(tool_button(a))
         bar.addStretch(1)
-        for a in (self.a_autocrop, self.a_resetcrop, self.a_rescan, self.a_deskew, self.a_rotl, self.a_rotr, self.a_enhance,
-                  self.a_dust, self.a_read):
+        for a in (self.a_autocrop, self.a_resetcrop, self.a_rescan, self.a_resplit, self.a_deskew, self.a_rotl,
+                  self.a_rotr, self.a_enhance, self.a_dust, self.a_read):
             bar.addWidget(tool_button(a))
         sep = QFrame()
         sep.setFixedSize(1, 22)
@@ -1387,6 +1408,12 @@ class MainWindow(QMainWindow):
         for w in (self.auto_deskew, self.auto_crop, self.auto_enhance, self.auto_despeckle, self.skip_blank,
                   self.split_songs):
             ml.addWidget(w)
+        b_resplit = QPushButton("  Del alle sider i sanger på nytt")
+        b_resplit.setIcon(icons.icon("cutpage", C["text"], 16))
+        b_resplit.setToolTip("Går gjennom alle sidene i lista og deler sider med flere sanger i én side per sang "
+                             "(for sider som ble skannet før delingen ble bedre). Navn du har skrevet selv beholdes.")
+        b_resplit.clicked.connect(self.resplit_all)
+        ml.addWidget(b_resplit)
         g3 = QGridLayout()
         g3.setHorizontalSpacing(10)
         g3.setVerticalSpacing(8)
@@ -1975,8 +2002,8 @@ class MainWindow(QMainWindow):
             self.where.setText(f"Dokument {self._doc_no(i)} · side {i - s + 1} av {e - s}")
         else:
             self.where.setText("Forhåndsvisning")
-        for a in (self.a_autocrop, self.a_resetcrop, self.a_rescan, self.a_deskew, self.a_rotl, self.a_rotr, self.a_enhance,
-                  self.a_dust, self.a_read, self.a_split, self.a_merge, self.a_up, self.a_down, self.a_delete, self.a_prev,
+        for a in (self.a_autocrop, self.a_resetcrop, self.a_rescan, self.a_resplit, self.a_deskew, self.a_rotl,
+                  self.a_rotr, self.a_enhance, self.a_dust, self.a_read, self.a_split, self.a_merge, self.a_up, self.a_down, self.a_delete, self.a_prev,
                   self.a_next, self.a_save):
             a.setEnabled(pg is not None)
         self.a_undo.setEnabled(bool(pg and pg.history))
@@ -2130,6 +2157,9 @@ class MainWindow(QMainWindow):
         self._update_info()
 
     def _page_ready(self, res: dict):
+        if "resplit" in res:
+            self._resplit_ready(res)
+            return
         src = Path(res["source"]).name if res.get("source") else ""
         if res.get("error"):
             self.status.showMessage(res["error"], 8000)
@@ -2177,6 +2207,77 @@ class MainWindow(QMainWindow):
         s, _e = self._doc_of(i)
         self.status.showMessage(f"Skanner side {i - s + 1} på nytt – den gamle erstattes (Ctrl+Z angrer).", 8000)
         self.scan_page(replace_id=pg.id)
+
+    # ---------------------------------------------------------------- del sider i sanger i ettertid
+    def resplit_current(self):
+        pg = self.current()
+        if pg is not None:
+            self._resplit([pg])
+
+    def resplit_all(self):
+        self._resplit(list(self.pages))
+
+    def _resplit(self, pages: list):
+        """Del sider som allerede er i lista: én side per sang. Skjer i bakgrunnen, side for side."""
+        todo = [p for p in pages if p.orig is not None]
+        if not todo:
+            self.status.showMessage("Fant ikke hele skannet for siden – skann den på nytt (Shift+mellomrom) med "
+                                    "«Del sider med flere sanger» på.", 8000)
+            return
+        o = self._opts()
+        o["crop"] = True
+        self._resplit_stats = {"left": len(todo), "split": 0, "songs": 0}
+        for p in todo:
+            po = dict(o)
+            if p.bw:
+                po["mode"] = "bw"
+            self.proc_thread.add_resplit(po, p.id, p.orig, p.dpi)
+        self.status.showMessage(f"Ser etter flere sanger på {len(todo)} side{'r' if len(todo) != 1 else ''} …", 8000)
+        self._update_info()
+
+    def _resplit_ready(self, res: dict):
+        st = getattr(self, "_resplit_stats", None) or {"left": 1, "split": 0, "songs": 0}
+        st["left"] -= 1
+        i = self._index(res["resplit"])
+        parts = res.get("parts") or []
+        if i >= 0 and len(parts) >= 2:
+            pg = self.pages[i]
+            first = parts[0]
+            old = (pg.png, pg.bw, pg.last_op, False, pg.orig)                  # Ctrl+Z: hele siden tilbake
+            raw = [(h[0], h[1], h[2], True, first.get("orig")) for h in first["history"]]
+            pg.history = (pg.history + [old] + raw)[-HISTORY_STEPS:]
+            pg.png, pg.last_op, pg.orig = first["png"], first["last_op"], first.get("orig")
+            pg.bw = pg.bw or first["bw"]
+            pg.ver += 1
+            _cache_put(pg.id, pg.ver, first["arr"])
+            pg.thumb_arr, pg.thumb_pm = first["thumb"], None
+            new = []
+            for part in parts[1:]:
+                np_ = Page(part["png"], res["dpi"], thumb_arr=part["thumb"], history=part["history"],
+                           bw=pg.bw or part["bw"], last_op=part["last_op"], orig=part.get("orig"))
+                _cache_put(np_.id, np_.ver, part["arr"])
+                new.append(np_)
+            self.pages[i + 1:i + 1] = new
+            for p in [pg] + new:
+                self._session_dirty.add(p.id)
+                if self.auto_name.isChecked() and (p is not pg or pg.section is None):
+                    p.ocr_state = "pending"
+                    self.ocr_thread.add(p.id, p.ocr_png(), p.dpi)
+            self._touch(i)
+            st["split"] += 1
+            st["songs"] += len(parts)
+            if pg.id == self.cur_id:
+                self._after_image_change(pg)
+            self._refresh_tree()
+        if st["left"] <= 0:
+            self._resplit_stats = None
+            if st["split"]:
+                self.status.showMessage(f"Delte {st['split']} side{'r' if st['split'] != 1 else ''} i til sammen "
+                                        f"{st['songs']} sanger. Titlene leses nå. Ctrl+Z på en delt side gir hele "
+                                        "siden tilbake (de nye sidene kan slettes).", 15000)
+            else:
+                self.status.showMessage("Fant ingen sider med flere sanger.", 8000)
+        self._update_info()
 
     def _replace_page(self, res: dict):
         pg = self.pages[self._index(res["replace_id"])]
@@ -2675,9 +2776,8 @@ class MainWindow(QMainWindow):
             self.import_file(fpath)
 
     def import_file(self, path: str):
-        # Oppløsningen som står i fila (Brother iPrint&Scan, IJ Scan Utility), ellers den som er valgt i appen
-        dpi = file_dpi(path) or int(self.dpi.currentData())
-        self.proc_thread.add(self._opts(), dpi=dpi, path=path)
+        # ProcessThread bruker oppløsningen som står i fila (image_dpi), ellers den som er valgt i appen
+        self.proc_thread.add(self._opts(), dpi=int(self.dpi.currentData()), path=path)
         self._update_info()
 
     def _prime_watch_folder(self):

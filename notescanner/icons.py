@@ -24,6 +24,7 @@ PATHS = {
             'a2 2 0 0 1-1.4-.6l-2.2-2.2a.9.9 0 0 1 0-.8z"/><path d="m10 10 5 5"/>',
     "text": '<path d="M4 7V5h11v2"/><path d="M9.5 5v13"/><path d="M7.5 18h4"/><path d="M15 12h5M15 16h5"/>',
     "undo": '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+    "cutpage": '<path d="M6 3h12v18H6z"/><path d="M3 12h2M8 12h2.5M13.5 12h2.5M19 12h2"/>',
     "split": '<path d="M6 3h12v5H6zM6 16h12v5H6z"/><path d="M3 12h3M10 12h4M18 12h3"/>',
     "merge": '<path d="M7 3v4.5l5 4.5 5-4.5V3"/><path d="M12 12v9"/><path d="m8.5 17.5 3.5 3.5 3.5-3.5"/>',
     "up": '<path d="m6 15 6-6 6 6"/>',

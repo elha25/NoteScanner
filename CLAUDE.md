@@ -49,7 +49,10 @@ lista til venstre og lagrer ett eller alle dokumenter som separate PDF-er. UI-te
     stripe av nabosiden (blokk bak en brett som er mørkere enn papiret på begge sider, eller en liten avskåret
     blokk ute i kanten). Bleke sider prøves på nytt med `FAINT_FLOOR`.
   - `song_splits`/`find_staves` (alltid i 300 dpi): ny sang midt på siden når feltet mellom to systemer er
-    ≥ 18 mm og ≥ 1,8 × vanlig mellomrom, har høy tekst og ingen notelinjer (`_has_staff`).
+    A) ≥ 18 mm og ≥ 1,8 × vanlig mellomrom, med høy tekst og ingen notelinjer (`_has_staff`), eller
+    B) ≥ 15 mm med en midtstilt overskrift (`_centered_heading`) som ser ut som «12. Tittel» (`_numbered`) –
+    sangbøker med mange korte sanger per side. B uten nummer godtas bare når siden har minst to slike.
+    Blekk utenfor notebredden ignoreres. `app.resplit` + `MainWindow._resplit` deler sider i ettertid (K).
   - `detect_skew` (Hough på notelinjer; under tre linjer = ingen rotasjon), `enhance` (gray/bw/color,
     `_thin_line_depth`, `_color_levels`), `despeckle`. `MIN_SIDE`: bittesmå bilder går uendret gjennom.
 - `notescanner/ocr.py` – finner tittelfeltet over første notesystem, kjører OCR, tolker tittel/stemme/komponist.
@@ -59,7 +62,9 @@ lista til venstre og lagrer ett eller alle dokumenter som separate PDF-er. UI-te
     gjerne midtstilt. En linje som starter med komponist-/gradsord («By the Rivers…», «Mr. Sandman») er tittel
     bare når den er klart størst og midtstilt. Tempo-/sjangerord («Largo», «Air») godtas når de er klart
     størst (`Suggestion.title_ok`). `nice_title` lager «Sjanger - Navn» i tittel-stil.
-  - `Suggestion.is_title_page`: tittel med skrift ≥ 4,5 mm ELLER ≥ 2,5 × notelinjeavstand, og felt ≥ 10 mm.
+  - `Suggestion.is_title_page`: tittel med skrift ≥ 4,5 mm ELLER ≥ 2,5 × notelinjeavstand, og felt ≥ 10 mm –
+    eller nummerert sang («12. Tittel», ≥ 2,5 mm, felt ≥ 6 mm). Sangnummeret beholdes i tittelen;
+    `same_title` regner ulike nummer som ulike sanger.
 - `notescanner/pdfout.py` – img2pdf rett til en midlertidig fil, bokmerker med pikepdf, så `os.replace`.
   A4 faktisk størrelse / fyll / som beskåret. Svart-hvitt som én-stripe CCITT G4.
 

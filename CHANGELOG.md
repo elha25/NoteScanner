@@ -1,5 +1,17 @@
 # Endringer
 
+## 2.3.2
+
+- **Sangbøker med mange korte sanger per side** (lommebøker for korps o.l.) deles nå i én side per sang. Før
+  ble de fleste slike sider ikke delt: overskriften «12. Tittel» var for liten, og når de fleste mellomrommene på
+  siden var sangskifter, så de ut som vanlige mellomrom.
+- **Sangnummeret beholdes** i navnet og bokmerket («12. Deilig er jorden»), og to sanger med samme tittel men
+  ulikt nummer blir to bokmerker.
+- **Del i ettertid:** *K* deler siden du står på, og *Flere valg → Del alle sider i sanger på nytt* går gjennom
+  hele lista – for sider som allerede er skannet. Ctrl+Z gir hele siden tilbake.
+- 600 dpi-skann deles like godt som 300 dpi.
+- Rettelse til 2.3.1: bilder fra en overvåket mappe brukte allerede oppløsningen i fila.
+
 ## 2.3.1
 
 - Bilder fra en overvåket mappe eller *Importer* bruker oppløsningen som står i bildefila (f.eks. 600 dpi fra
