@@ -164,3 +164,15 @@ def test_centered_label_in_one_gap_does_not_split():
     from tests.synth import make_songbook_page
     img = make_songbook_page(DPI, songs=[(5, "Lang salme", 4)], centered_label="Andante")
     assert P.song_splits(img, DPI) == []
+
+
+def test_binarize_smooth_edges_same_thickness():
+    """Svart-hvitt i PDF-en: glattere kanter, men like tykke streker som før."""
+    import cv2
+    img = P.enhance(scanned(make_page(DPI, systems=4), DPI, noise=6), DPI, "bw", 5)
+    bw, dpi2 = P.binarize(img, DPI)
+    assert dpi2 == 2 * DPI and set(np.unique(bw).tolist()) <= {0, 255}
+    up = cv2.resize(img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    hard = cv2.threshold(up, 127, 255, cv2.THRESH_BINARY)[1]
+    a, b = (bw == 0).mean(), (hard == 0).mean()
+    assert abs(a - b) < 0.1 * b

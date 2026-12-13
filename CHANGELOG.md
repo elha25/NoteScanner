@@ -1,5 +1,13 @@
 # Endringer
 
+## 2.3.3
+
+- **Skarpere visning:** siden i midten viste tynne notelinjer hakkete og prikkete, fordi bildet ble krympet til
+  vinduet ved å hoppe over piksler. Nå regnes gjennomsnittet – linjene ser ut som på papiret. (Bare visningen;
+  bildene og PDF-ene var ikke berørt.)
+- **Svart-hvitt i PDF-en:** litt utjevning før bildet gjøres om til svart/hvitt, så ujevne kanter fra trykket og
+  papiret blir glattere. Strekene blir ikke tykkere.
+
 ## 2.3.2
 
 - **Sangbøker med mange korte sanger per side** (lommebøker for korps o.l.) deles nå i én side per sang. Før

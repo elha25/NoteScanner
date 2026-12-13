@@ -713,6 +713,9 @@ def _flatten(gray: np.ndarray, dpi: int) -> np.ndarray:
 def binarize(img: np.ndarray, dpi: int):
     """Ren svart/hvitt i dobbel oppløsning med glatte kanter. Returnerer (bilde, ny_dpi)."""
     gray = to_gray(img)
+    # Litt utjevning før terskelen: ujevne kanter fra trykket og papiret blir glatte i stedet for taggete,
+    # uten at strekene blir tykkere (terskelen ligger midt mellom blekk og papir).
+    gray = cv2.GaussianBlur(gray, (0, 0), 0.6 * dpi / 300)
     if dpi >= 600:   # allerede høy oppløsning – ingen grunn til å doble
         _, bw = cv2.threshold(gray, 127, 255, cv2.THRESH_BINARY)
         return bw, dpi

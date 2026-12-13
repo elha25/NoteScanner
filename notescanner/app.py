@@ -577,6 +577,8 @@ class CropView(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMouseTracking(True)
         self._pix: QPixmap | None = None
+        self._img: np.ndarray | None = None
+        self._shown: tuple | None = None      # (bredde, høyde, pixmap) – bildet nedskalert til skjermen
         self._img_size = (1, 1)
         self._sel: QRect | None = None   # i bildekoordinater
         self._drag_start: QPoint | None = None
@@ -585,11 +587,14 @@ class CropView(QWidget):
 
     def set_image(self, img: np.ndarray | None):
         self._sel = None
+        self._shown = None
         if img is None:
             self._pix = None
+            self._img = None
             self.setCursor(Qt.ArrowCursor)
         else:
             self._pix = QPixmap.fromImage(to_qimage(img))
+            self._img = img
             self._img_size = (img.shape[1], img.shape[0])
             self.setCursor(Qt.CrossCursor)
         self.selectionChanged.emit(False)
@@ -658,7 +663,19 @@ class CropView(QWidget):
         for k, a in ((10, 18), (6, 26), (3, 40)):   # myk skygge under arket
             p.fillRect(target.adjusted(-k // 2, -k // 3, k // 2, k), QColor(0, 0, 0, a))
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.drawPixmap(target, self._pix)
+        dpr = self.devicePixelRatioF()
+        w, h = max(1, round(target.width() * dpr)), max(1, round(target.height() * dpr))
+        if self._img is not None and w < iw:
+            # Krympes bildet med vanlig utjevning (bilineær), hopper Qt over piksler: tynne notelinjer blir
+            # hakkete og prikkete på skjermen selv om bildet er fint. Krymp med gjennomsnitt (INTER_AREA).
+            if self._shown is None or self._shown[:2] != (w, h):
+                small = cv2.resize(self._img, (w, h), interpolation=cv2.INTER_AREA)
+                pm = QPixmap.fromImage(to_qimage(small))
+                pm.setDevicePixelRatio(dpr)
+                self._shown = (w, h, pm)
+            p.drawPixmap(target.topLeft(), self._shown[2])
+        else:
+            p.drawPixmap(target, self._pix)
         if self._sel is not None:
             r = self._sel.normalized()
             sr = QRect(int(ox + r.left() * s), int(oy + r.top() * s), int(r.width() * s), int(r.height() * s))
