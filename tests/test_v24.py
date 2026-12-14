@@ -298,14 +298,15 @@ def test_launch_installer_waits_for_app(monkeypatch, tmp_path):
     assert "Wait-Process -Id 4242" in script and f"'{exe}'" in script and "'/SILENT'" in script
 
 
-def test_saved_400_dpi_becomes_300(qapp, home, monkeypatch):
+def test_saved_400_dpi_kept_without_scanner_test(qapp, home, monkeypatch):
+    """2.5.0: 400 dpi er tilbake; det er skannertesten som tar bort oppløsninger som ikke lønner seg."""
     from PySide6.QtWidgets import QMessageBox
     from notescanner import app as A
     s = A._make_settings()
     s.setValue("dpi", 400)
     s.sync()
     w = _window(monkeypatch, QMessageBox.No)
-    assert w.dpi.currentData() == 300 and w.dpi.findData(400) < 0
+    assert w.dpi.currentData() == 400
     w._session_ready = False
     w.close()
 

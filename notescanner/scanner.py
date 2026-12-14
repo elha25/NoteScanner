@@ -439,3 +439,168 @@ def diagnose(device_id: str | None = None) -> dict:
         return _with_com(work)
     except Exception as e:  # noqa: BLE001
         return {"text": f"Skannerinfo feilet: {e}", "summary": f"Skannerinfo feilet: {e}"}
+
+
+# ================================================================ skannertest (måler hva skanneren faktisk klarer)
+
+TEST_DPIS = (150, 200, 300, 400, 600)
+TEST_STRIPS_MM = (25, 75)        # to korte striper: forskjellen gir tid per mm, resten er oppstart
+A4_MM = 297
+P_OPT_HRES = 3090
+
+
+class TestCancelled(Exception):
+    pass
+
+
+def _parse_valid(text: str) -> dict:
+    """«50-600» (område) eller «75,150,300» (liste) -> {"kind", "min", "max", "values"}."""
+    t = (text or "").strip()
+    if "," in t or t.isdigit():
+        vals = sorted({int(v) for v in t.split(",") if v.strip().isdigit()})
+        return {"kind": "liste", "values": vals, "min": vals[0] if vals else 0, "max": vals[-1] if vals else 0}
+    if "-" in t:
+        a, _, b = t.partition("-")
+        try:
+            return {"kind": "område", "min": int(a), "max": int(b), "values": []}
+        except ValueError:
+            pass
+    return {"kind": "ukjent", "min": 0, "max": 0, "values": []}
+
+
+def res_allowed(caps: dict, dpi: int) -> bool:
+    r = caps.get("res") or {}
+    if r.get("kind") == "liste":
+        return dpi in r.get("values", [])
+    if r.get("kind") == "område":
+        return r["min"] <= dpi <= r["max"]
+    return True                       # vet ikke – prøv
+
+
+def capabilities(device_id: str | None = None) -> dict:
+    """Det driveren oppgir: lovlige oppløsninger, optisk oppløsning, største område, datatyper."""
+    if not available():
+        return {"res": {"kind": "ukjent"}, "name": ""}
+
+    def work():
+        dev = _connect(device_id)
+        item = dev.Items.Item(1)
+        ip = item.Properties
+        out = {"name": _pv(dev.Properties, P_DEV_NAME), "res": _parse_valid(_valid(ip, P_HRES)),
+               "optical": _pv(dev.Properties, P_OPT_HRES), "datatypes": _valid(ip, P_DATATYPE),
+               "formats": _format_names(_formats(item))}
+        _set(ip, P_HRES, 300)
+        _set(ip, P_VRES, 300)
+        mx, my = _max(ip, P_XEXT), _max(ip, P_YEXT)
+        out["glass_mm"] = (round(mx / 300 * 25.4), round(my / 300 * 25.4)) if mx and my else None
+        return out
+    try:
+        return _with_com(work)
+    except Exception as e:  # noqa: BLE001
+        msg = str(e) if isinstance(e, ScannerError) else explain(e)
+        raise ScannerError(msg) from e
+
+
+def _estimate(points: list) -> tuple[float, float]:
+    """(mm, sekunder) for to eller flere striper -> (sekunder per mm, oppstartstid)."""
+    if len(points) < 2:
+        mm, t = points[0]
+        return t / mm, 0.0
+    (m1, t1), (m2, t2) = points[0], points[-1]
+    per_mm = max(0.0, (t2 - t1) / (m2 - m1))
+    return per_mm, max(0.0, t1 - per_mm * m1)
+
+
+def speed_test(device_id: str | None = None, dpis=TEST_DPIS, strips=TEST_STRIPS_MM, color_dpi: int | None = 300,
+               progress=None, cancelled=None, scan_fn=None, caps: dict | None = None) -> dict:
+    """Skann korte striper (glasset kan være tomt) på hver oppløsning og mål tiden. Finner oppløsninger driveren
+    ikke tar (feil eller annen dpi tilbake) og regner ut omtrent hvor lang tid en A4-side tar.
+
+    Returnerer {"scanner", "caps", "results": [{"dpi", "mode", "ok", "status", "a4_s", "per_mm_s", "start_s",
+    "dpi_actual"}], "time"}. scan_fn/caps kan byttes ut i tester."""
+    scan_fn = scan_fn or scan
+    caps = caps if caps is not None else capabilities(device_id)
+    jobs = [(d, "gray") for d in dpis] + ([(color_dpi, "color")] if color_dpi else [])
+    total = sum(len(strips) for _ in jobs)
+    done = 0
+    results = []
+    for dpi, mode in jobs:
+        row = {"dpi": dpi, "mode": mode, "ok": False, "status": "", "a4_s": None, "per_mm_s": None,
+               "start_s": None, "dpi_actual": None}
+        results.append(row)
+        if not res_allowed(caps, dpi):
+            row["status"] = "støttes ikke av driveren"
+            done += len(strips)
+            continue
+        points = []
+        for mm in strips:
+            if cancelled and cancelled():
+                raise TestCancelled()
+            if progress:
+                progress(done, total, f"{dpi} dpi {'farge' if mode == 'color' else 'gråtone'}, {mm} mm")
+            try:
+                img = scan_fn(dpi, mode, device_id, (999.0, float(mm)))
+            except ScannerError as e:
+                row["status"] = f"feilet: {e}"
+                break
+            t = dict(last_timing)
+            done += 1
+            secs = float(t.get("transfer") or 0.0)
+            # hvilken oppløsning kom egentlig tilbake? (Brother m.fl. kan bytte den uten å si fra)
+            actual = t.get("dpi_file") if isinstance(t.get("dpi_file"), int) and 50 <= t["dpi_file"] <= 4800 \
+                else (t.get("dpi_read") or dpi)
+            exp_w = (t.get("ext_wanted") or (None, None))[0]
+            if img is not None and exp_w and abs(img.shape[1] - exp_w) / exp_w > 0.08:
+                actual = round(dpi * img.shape[1] / exp_w)      # bredden passer ikke med oppløsningen
+            row["dpi_actual"] = int(actual) if actual else None
+            if img is not None and img.shape[0] > 1.5 * mm / 25.4 * (actual or dpi):
+                row["note"] = "skanneren tar hele glasset uansett utsnitt"
+            points.append((float(mm), secs))
+        if progress:
+            progress(done, total, "")
+        if len(points) < len(strips):
+            done += len(strips) - len(points)
+            if not row["status"]:
+                row["status"] = "feilet"
+            continue
+        per_mm, start = _estimate(points)
+        row.update(per_mm_s=round(per_mm, 4), start_s=round(start, 2), a4_s=round(start + per_mm * A4_MM, 1))
+        if row["dpi_actual"] and abs(row["dpi_actual"] - dpi) / dpi > 0.03:
+            row["status"] = f"skanneren bruker {row['dpi_actual']} dpi i stedet"
+        else:
+            row["ok"] = True
+            row["status"] = "ok"
+    return {"scanner": caps.get("name", ""), "caps": caps, "results": results,
+            "time": time.strftime("%Y-%m-%d %H:%M")}
+
+
+def recommended(profile: dict | None) -> dict[int, dict]:
+    """Oppløsninger (gråtone) som er verdt å vise etter en skannertest: de som virker, og som ikke er like trege
+    som en høyere oppløsning (da får du bedre bilde for samme tid). {dpi: rad}"""
+    if not profile:
+        return {}
+    rows = [r for r in profile.get("results", []) if r.get("mode") == "gray" and r.get("ok") and r.get("a4_s")]
+    keep = {}
+    for r in rows:
+        dominated = any(o["dpi"] > r["dpi"] and o["a4_s"] <= r["a4_s"] * 1.05 for o in rows)
+        if not dominated:
+            keep[r["dpi"]] = r
+    return keep
+
+
+def profile_text(profile: dict) -> str:
+    """Testresultatet som lesbar tekst (skannertest.txt og feilrapporten)."""
+    lines = [f"Skannertest {profile.get('time', '')}: {profile.get('scanner', '')}"]
+    caps = profile.get("caps") or {}
+    r = caps.get("res") or {}
+    lines.append(f"  driveren oppgir: oppløsning {r.get('kind')} {r.get('min')}-{r.get('max')} "
+                 f"{r.get('values') or ''}, optisk {caps.get('optical') or '?'}, glass {caps.get('glass_mm')}, "
+                 f"formater {caps.get('formats', '?')}")
+    keep = recommended(profile)
+    for row in profile.get("results", []):
+        a4 = f"{row['a4_s']:.0f} s per A4" if row.get("a4_s") is not None else "-"
+        tag = " (vises)" if row.get("mode") == "gray" and row["dpi"] in keep else ""
+        note = f" – {row['note']}" if row.get("note") else ""
+        lines.append(f"  {row['dpi']:>4} dpi {'farge ' if row['mode'] == 'color' else 'gråtone'}: {a4:>14}  "
+                     f"{row.get('status', '')}{note}{tag}")
+    return "\n".join(lines)

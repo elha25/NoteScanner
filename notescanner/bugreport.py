@@ -61,7 +61,8 @@ def issue_url(version: str, info: str, logs: str) -> str:
 
 
 MAX_SUMMARY = 1500     # skannerinfo i GitHub-saken (hele lista ligger i feilrapport-fila)
-LOG_FILES = ("feillogg.txt", "feillogg.txt.1", "skannelogg.txt", "skannelogg.txt.1", "skannerinfo-feil.txt")
+LOG_FILES = ("feillogg.txt", "feillogg.txt.1", "skannelogg.txt", "skannelogg.txt.1", "skannerinfo-feil.txt",
+             "skannertest.txt", "oppdatering.txt")
 
 
 def with_scanner(info: str, summary: str) -> str:

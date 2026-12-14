@@ -1,5 +1,15 @@
 # Endringer
 
+## 2.5.0
+
+- **Test skanneren:** appen skanner korte striper på 150, 200, 300, 400 og 600 dpi (og farge 300) og måler
+  tiden. Glasset kan være tomt. Etterpå viser oppløsningslista bare det som virker og lønner seg, med omtrentlig
+  tid per A4-side – f.eks. «300 dpi – anbefalt · ca. 11 s per A4». En oppløsning som tar like lang tid som en
+  høyere (400 dpi på Canon LiDE 300 tar like lang tid som 600), eller som skanneren ikke klarer eller bytter ut
+  med en annen, tas bort. Testen tilbys første gang en ny skanner kobles til, og ligger under *Flere valg*.
+  Resultatet lagres per skanner og følger med i feilrapporter.
+- **400 dpi er tilbake** for skannere som ikke er testet – den kan virke fint på andre skannere enn LiDE 300.
+
 ## 2.4.2
 
 - **400 dpi er tatt bort fra listen.** Canon LiDE 300 skanner like sakte på 400 dpi som på 600 dpi: rundt

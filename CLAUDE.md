@@ -58,7 +58,12 @@ lista til venstre og lagrer ett eller alle dokumenter som separate PDF-er. UI-te
   bruker faktisk dpi. `explain()` gjør WIA-feilkoder om til norsk tekst. Tider i `last_timing` → `skannelogg.txt`.
   COM-arbeid skjer i indre funksjoner via `_with_com`. `diagnose()` lister alle WIA-egenskaper for enheter og
   deler (glassplate/mater, også WIA 2.0-underdeler) med lovlige verdier – `text` til zip-fila, `summary` til
-  GitHub-saken. Feiler `Transfer`, lagres innstillingene i `last_failure`. `SCAN_IDLE` får bakgrunnstrådene til å vente mens
+  GitHub-saken. Feiler `Transfer`, lagres innstillingene i `last_failure`.
+  Skannertest: `capabilities()` (lovlige oppløsninger, optisk, glass), `speed_test()` skanner striper på 25 og
+  75 mm per oppløsning (+ farge 300) og regner ut start + tid per mm -> sekunder per A4; feil dpi tilbake (bredden
+  eller fila) og feil merkes. `recommended()` beholder oppløsninger som virker og ikke er like trege som en høyere.
+  `profile_text()` til `skannertest.txt`. Appen lagrer profilen per skannernavn (`skannerprofil/<navn>`),
+  `_fill_dpi` bygger oppløsningslista fra den, `test_bar` tilbyr testen for nye skannere (`skannertest_spurt/`). `SCAN_IDLE` får bakgrunnstrådene til å vente mens
   skanneren går, så hodet ikke stopper opp.
 - `notescanner/processing.py` – bildebehandling:
   - `content_bbox`: blekkmaske med bakgrunnsutjevning, kantfiltre (papirkant/lokkant `_drop_side_lines`, tynne

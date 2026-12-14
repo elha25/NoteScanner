@@ -1055,6 +1055,8 @@ class MainWindow(QMainWindow):
         _advance_ids(self.session_dir)
         self._folded: set[int] = set()       # dokumenter (første side-id) som er foldet sammen i lista
         self._scanner_name = "?"
+        self._scanner_names: list = []
+        self._testing = False
         self._abandoned: list = []           # skanninger som hang i driveren (se _scan_timeout)
         self._session_dirty: set[int] = set()
         # Autolagringen rører ikke økta på disk før du har svart på om forrige økt skal hentes fram.
@@ -1363,13 +1365,7 @@ class MainWindow(QMainWindow):
         g4.setHorizontalSpacing(10)
         g4.setVerticalSpacing(8)
         self.dpi = QComboBox()
-        # 400 dpi er tatt bort (2.4.2): skannere som Canon LiDE 300 har ikke 400 som egen oppløsning og bruker da
-        # like lang tid som på 600 dpi (ca. 30 s for A4 mot 11 s på 300), uten at gråtone blir synlig bedre enn 300.
-        for d, t in ((150, "150 dpi – utkast"), (200, "200 dpi"), (300, "300 dpi – anbefalt"),
-                     (600, "600 dpi – små noter (tregere)")):
-            self.dpi.addItem(t, d)
-        self.dpi.setToolTip("300 dpi holder for vanlige noter i gråtone. 600 dpi er for svært små noter og tar "
-                            "omtrent tre ganger så lang tid.")
+        self._fill_dpi(None)
         self.area = QComboBox()
         for key, text, _ in AREAS:
             self.area.addItem(text, key)
@@ -1530,6 +1526,12 @@ class MainWindow(QMainWindow):
         ml.addSpacing(6)
         ml.addWidget(small_label(f"NoteScanner {APP_VERSION}"))
         if sys.platform == "win32":
+            b_test = QPushButton("  Test skanneren …")
+            b_test.setIcon(icons.icon("scan", C["text"], 16))
+            b_test.setToolTip("Skanner korte striper på hver oppløsning og måler tiden. Oppløsningslista viser etterpå "
+                              "bare de som virker og lønner seg, med tid per A4-side.")
+            b_test.clicked.connect(self.run_scanner_test)
+            ml.addWidget(b_test)
             b_btn = QPushButton("  Koble til skannerknappen")
             b_btn.setIcon(icons.icon("scan", C["text"], 16))
             b_btn.setToolTip("Gjør at knappen på skanneren kan starte NoteScanner (Windows spør om "
@@ -1610,6 +1612,24 @@ class MainWindow(QMainWindow):
             ub.addWidget(b)
         self.update_bar.hide()
         outer.addWidget(self.update_bar)
+        self.test_bar = QFrame()
+        self.test_bar.setObjectName("banner")
+        tb = QHBoxLayout(self.test_bar)
+        tb.setContentsMargins(14, 8, 10, 8)
+        tb.setSpacing(10)
+        self.test_lbl = QLabel()
+        self.test_lbl.setWordWrap(True)
+        tb.addWidget(self.test_lbl, 1)
+        b_test = QPushButton("Test skanneren")
+        b_test.setObjectName("primary")
+        b_test.clicked.connect(self.run_scanner_test)
+        b_skip = QPushButton("Ikke nå")
+        b_skip.clicked.connect(self._test_later)
+        for b in (b_test, b_skip):
+            b.setCursor(Qt.PointingHandCursor)
+            tb.addWidget(b)
+        self.test_bar.hide()
+        outer.addWidget(self.test_bar)
         outer.addWidget(split, 1)
         self.setCentralWidget(root)
 
@@ -1641,6 +1661,157 @@ class MainWindow(QMainWindow):
         self.settings.setValue("scanner_id", self.scanner_box.currentData() or "")
         self.settings.setValue("scanner_name", self.scanner_box.currentText() if self.scanner_box.currentData() else "")
         self._wia_device = None        # valget i lista gjelder fra nå (ikke skanneren som startet appen)
+        self._apply_profile()
+        self._maybe_offer_test()
+
+    # ---------------------------------------------------------------- skannertest og oppløsningslista
+    _DPI_LABELS = {150: "utkast", 200: "", 300: "anbefalt", 400: "", 600: "små noter"}
+
+    def _fill_dpi(self, profile: dict | None):
+        """Oppløsningslista. Etter en skannertest vises bare oppløsninger som virker og som ikke er like trege som
+        en høyere (f.eks. 400 dpi på LiDE 300, som tar like lang tid som 600), med tid per A4-side."""
+        keep = scanner.recommended(profile)
+        cur = self.dpi.currentData() or getattr(self, "_wanted_dpi", 300)
+        self.dpi.blockSignals(True)
+        self.dpi.clear()
+        for d, what in self._DPI_LABELS.items():
+            if keep and d not in keep:
+                continue
+            t = f"{d} dpi" + (f" – {what}" if what else "")
+            if keep:
+                t += f" · ca. {keep[d]['a4_s']:.0f} s per A4"
+            self.dpi.addItem(t, d)
+        i = self.dpi.findData(cur)
+        if i < 0:                                   # valget finnes ikke for denne skanneren: nærmeste over
+            higher = [k for k in range(self.dpi.count()) if self.dpi.itemData(k) >= cur]
+            i = higher[0] if higher else self.dpi.count() - 1
+        self.dpi.setCurrentIndex(max(0, i))
+        self.dpi.blockSignals(False)
+        tip = ("300 dpi holder for vanlige noter i gråtone. 600 dpi er for svært små noter.")
+        if profile:
+            tip += f"\n\nTidene er målt med skannertesten {profile.get('time', '')}."
+        else:
+            tip += "\n\nKjør *Flere valg → Test skanneren* for å se hvor lang tid hver oppløsning tar på din skanner."
+        self.dpi.setToolTip(tip)
+
+    def _scanner_key(self) -> str:
+        """Navnet profilen lagres under (navnet er stabilt; enhets-id kan endre seg når USB-porten byttes)."""
+        if self.scanner_box.currentData():
+            return self.scanner_box.currentText().replace("(ikke tilkoblet) ", "").strip()
+        return (getattr(self, "_scanner_names", None) or [""])[0]
+
+    def _profile(self, key: str | None = None) -> dict | None:
+        key = key if key is not None else self._scanner_key()
+        if not key:
+            return None
+        raw = self.settings.value(f"skannerprofil/{key}")
+        try:
+            return json.loads(raw) if raw else None
+        except (TypeError, ValueError):
+            return None
+
+    def _apply_profile(self):
+        self._fill_dpi(self._profile())
+
+    def _maybe_offer_test(self):
+        key = self._scanner_key()
+        if (not scanner.available() or not key or self._profile(key) is not None
+                or self.settings.value(f"skannertest_spurt/{key}") == "1"):
+            self.test_bar.hide()
+            return
+        self.test_lbl.setText(f"<b>Ny skanner: {key}.</b> En kort test (rundt ett minutt) finner hvilke oppløsninger "
+                              "som virker og hvor lang tid de tar. Lukk lokket – glasset kan være tomt.")
+        self.test_bar.show()
+
+    def _test_later(self):
+        key = self._scanner_key()
+        if key:
+            self.settings.setValue(f"skannertest_spurt/{key}", "1")
+        self.test_bar.hide()
+
+    def run_scanner_test(self):
+        if not scanner.available():
+            QMessageBox.information(self, "Test skanneren", "Skanning virker bare på Windows.")
+            return
+        if self._thread is not None or self._testing:
+            QMessageBox.information(self, "Test skanneren", "Vent til skanningen er ferdig, og prøv igjen.")
+            return
+        self.test_bar.hide()
+        key = self._scanner_key()
+        dev = self._wia_device or self.scanner_box.currentData() or None
+        dlg = QProgressDialog("Tester skanneren …", "Avbryt", 0, 100, self)
+        dlg.setWindowTitle("Test skanneren")
+        dlg.setMinimumDuration(0)
+        dlg.setWindowModality(Qt.WindowModal)
+        dlg.setMinimumWidth(420)
+        dlg.setValue(0)
+        state = {"cancel": False, "finished": False, "text": ""}
+
+        def cancelled():
+            if not state["finished"]:
+                state["cancel"] = True
+        dlg.canceled.connect(cancelled)
+        self._testing = True
+        SCAN_IDLE.clear()                 # bakgrunnsarbeid venter, så målingene ikke blir forstyrret
+
+        def work(cb):
+            def prog(done, total, text):
+                state["text"] = text
+                cb(done, total)
+            return scanner.speed_test(dev, progress=prog, cancelled=lambda: state["cancel"])
+
+        def on_prog(done, total):
+            if total:
+                dlg.setValue(min(99, int(100 * done / total)))
+            if state["text"]:
+                dlg.setLabelText(f"Tester skanneren … {state['text']}\n\nLukk lokket. Glasset kan være tomt.")
+
+        def finish():
+            state["finished"] = True
+            self._testing = False
+            SCAN_IDLE.set()
+            dlg.close()
+
+        def ok(profile):
+            finish()
+            name = profile.get("scanner") or key or "skanneren"
+            store = key or name
+            self.settings.setValue(f"skannerprofil/{store}", json.dumps(profile, ensure_ascii=False))
+            self.settings.setValue(f"skannertest_spurt/{store}", "1")
+            text = scanner.profile_text(profile)
+            paths.append_log("skannertest.txt", text + "\n\n")
+            self._apply_profile()
+            keep = scanner.recommended(profile)
+            gray = [r for r in profile["results"] if r["mode"] == "gray"]
+            lines = []
+            for r in gray:
+                if r["dpi"] in keep:
+                    lines.append(f"• {r['dpi']} dpi: ca. {r['a4_s']:.0f} s per A4-side")
+                elif r.get("ok"):
+                    faster = min((o for o in gray if o["dpi"] > r["dpi"] and o["dpi"] in keep),
+                                 key=lambda o: o["dpi"], default=None)
+                    why = (f"ca. {r['a4_s']:.0f} s, like lenge eller lenger enn {faster['dpi']} dpi "
+                           f"({faster['a4_s']:.0f} s), som gir skarpere bilde" if faster else f"ca. {r['a4_s']:.0f} s")
+                    lines.append(f"• {r['dpi']} dpi: tatt bort – {why}")
+                else:
+                    lines.append(f"• {r['dpi']} dpi: tatt bort – {r.get('status') or 'virker ikke'}")
+            col = next((r for r in profile["results"] if r["mode"] == "color" and r.get("a4_s")), None)
+            extra = f"\n\nFarge {col['dpi']} dpi: ca. {col['a4_s']:.0f} s per A4-side." if col else ""
+            if not keep:
+                extra += "\n\nIngen av oppløsningene kunne måles – lista er som før. Send gjerne en feilrapport."
+            QMessageBox.information(self, "Test skanneren", f"{name}\n\n" + "\n".join(lines) + extra +
+                                    "\n\nOppløsningslista viser nå bare de som lønner seg. Testen kan kjøres på nytt "
+                                    "under Flere valg.")
+
+        def failed(msg):
+            was_cancel = state["cancel"] or "TestCancelled" in (msg or "")
+            finish()
+            if was_cancel:
+                self.status.showMessage("Skannertesten ble avbrutt.", 6000)
+                return
+            paths.append_log("skannertest.txt", f"Skannertest {datetime.now():%Y-%m-%d %H:%M} feilet: {msg}\n\n")
+            QMessageBox.warning(self, "Test skanneren", f"Testen feilet:\n{msg}")
+        self._run_bg(work, ok, failed, with_progress=True, on_progress=on_prog)
 
     def _scanner_found(self, devices: list):
         names = [n for _, n in devices]
@@ -1662,6 +1833,9 @@ class MainWindow(QMainWindow):
             self._set_dot(self.scan_lbl, "green", ", ".join(names))
         else:
             self._set_dot(self.scan_lbl, "amber", "Fant ingen skanner")
+        self._scanner_names = names
+        self._apply_profile()
+        self._maybe_offer_test()
 
     def _pick_dir(self, edit: QLineEdit):
         d = QFileDialog.getExistingDirectory(self, "Velg mappe", edit.text() or str(Path.home()))
@@ -1684,8 +1858,9 @@ class MainWindow(QMainWindow):
         s = self.settings
         self.outdir.setText(str(s.value("outdir", str(paths.documents_dir() / "Noter")) or ""))
         self.watchdir.setText(str(s.value("watchdir", "") or ""))
-        i = self.dpi.findData(self._num("dpi", 300, int))
-        self.dpi.setCurrentIndex(i if i >= 0 else self.dpi.findData(300))   # f.eks. 400 fra før 2.4.2 -> 300
+        self._wanted_dpi = self._num("dpi", 300, int)
+        i = self.dpi.findData(self._wanted_dpi)
+        self.dpi.setCurrentIndex(i if i >= 0 else self.dpi.findData(300))
         mode = s.value("result_mode")
         if mode not in ("gray", "bw", "color"):   # innstillinger fra versjon 1
             old_mode, old_enh = self._num("mode", 0, int), self._num("enhance_mode", 0, int)
@@ -2754,6 +2929,9 @@ class MainWindow(QMainWindow):
 
     # ================================================================ skanning
     def scan_page(self, device_id: str | None = None, replace_id: int | None = None):
+        if self._testing:
+            self.status.showMessage("Skannertesten pågår – vent til den er ferdig.", 5000)
+            return
         if self._thread is not None:
             self._scan_queue.append(replace_id)   # trykket igjen mens den skanner – ta neste etterpå
             return
@@ -3747,7 +3925,17 @@ class MainWindow(QMainWindow):
     def _scanner_diag(self, on_done, on_error):
         """Skannerinfo i bakgrunnen. Aldri mens den skanner, og gi opp etter 25 s (en nettverksskanner som
         ikke svarer skal ikke henge appen)."""
-        if self._thread is not None:
+        prof = self._profile()
+        ptext = scanner.profile_text(prof) if prof else "Skannertest: ikke kjørt"
+        psum = ("Skannertest: " + ", ".join(
+            f"{r['dpi']}{'F' if r['mode'] == 'color' else ''}={r['a4_s']:.0f}s" if r.get("a4_s") is not None
+            else f"{r['dpi']}{'F' if r['mode'] == 'color' else ''}={r.get('status', '?')[:20]}"
+            for r in prof.get("results", []))) if prof else "Skannertest: ikke kjørt"
+        inner_done = on_done
+
+        def on_done(d):    # noqa: F811  – legg skannertesten til skannerinfoen
+            inner_done({"text": d.get("text", "") + "\n\n" + ptext, "summary": d.get("summary", "") + "\n" + psum})
+        if self._thread is not None or self._testing:
             on_done({"text": "Skanneren var i bruk – ingen skannerinfo.", "summary": "Skannerinfo: skanneren var i bruk"})
             return
         dev = self._wia_device or self.scanner_box.currentData() or None

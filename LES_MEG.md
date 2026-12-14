@@ -178,7 +178,9 @@ Bytter du PDF-side etter at du har lagret, blir dokumentene merket som ulagret. 
 
 **Svarthet (0–10)** bestemmer hvor svart blekket blir. Standard er 4. Er trykket blekt, prøv 5–6. Endrer du tallet, oppdateres siden som vises med en gang.
 
-300 dpi er et godt utgangspunkt for noter, og i gråtone ser det like bra ut som 400. 600 dpi er for veldig små noter. På LiDE 300 tar en A4-side rundt 11 sekunder på 300 dpi og rundt 30 på 600 dpi. (400 dpi er ikke med: LiDE 300 bruker da like lang tid som på 600.)
+300 dpi er et godt utgangspunkt for noter, og i gråtone ser det like bra ut som 400. 600 dpi er for veldig små noter. På LiDE 300 tar en A4-side rundt 11 sekunder på 300 dpi og rundt 30 på 600 dpi – og 400 dpi tar like lang tid som 600.
+
+**Test skanneren:** Skannere er forskjellige. Første gang en ny skanner kobles til, tilbyr appen en kort test (rundt ett minutt, lokket lukket, glasset kan være tomt). Den skanner korte striper på 150, 200, 300, 400 og 600 dpi og farge 300, og måler hvor lang tid de tar. Etterpå viser *Oppløsning* bare valgene som virker og lønner seg, med omtrentlig tid per A4-side. Tas noe bort, står det hvorfor: at skanneren ikke klarer oppløsningen, at den gir en annen oppløsning tilbake enn den ble bedt om, eller at den tar like lang tid som en høyere oppløsning (som gir skarpere bilde). Testen kan kjøres på nytt under *Flere valg → Test skanneren*, og resultatet tas med i feilrapporter.
 
 **Skannetid:** Hver skanning skrives til `skannelogg.txt` i loggmappa (se under): total tid, oppkobling, selve skannet (hodet går), overføring og hvor lang tid hodet skal bruke etter Canons egne tall. Ifølge Canon bruker LiDE 300 1,3 ms per linje i gråtone ved 600 dpi, 2,2 ms ved 300 dpi, men 3,8 ms i farge ved 600 dpi. Farge i 600 dpi er altså rundt tre ganger så tregt som gråtone.
 
@@ -208,6 +210,7 @@ Feiler en skanning, skrives feilen til `skannelogg.txt`, og hvordan skanneren va
 - `skannelogg.txt` – tider og innstillinger for hver skanning, og skannefeil
 - `skannerinfo-feil.txt` – hvordan skanneren var stilt inn da siste skanning feilet
 - `oppdatering.txt` – nedlasting og start av nye versjoner fra *Oppdater nå*
+- `skannertest.txt` – resultatet av *Test skanneren*
 - `krasj.txt` – hvis appen krasjet helt
 - `selvtest.txt` – resultatet av `NoteScanner.exe --selftest`
 
