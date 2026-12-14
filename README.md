@@ -43,8 +43,10 @@ Se [LES_MEG.md](LES_MEG.md) for brukerveiledning og hurtigtaster.
 
 ## Fant du en feil?
 
-*Flere valg → Rapporter feil* åpner en ferdig utfylt sak her på GitHub (versjon og logg, uten personlige
-mappenavn). Ikke legg ved bilder av noter du ikke har rett til å dele – sakene er offentlige.
+*Flere valg → Rapporter feil* åpner en ferdig utfylt sak her på GitHub (versjon, skannerinfo og logg, uten
+personlige mappenavn og nettverksadresser). Ikke legg ved bilder av noter – sakene er offentlige. Trengs skannene
+for å finne feilen, lager *Lagre feilrapport-fil* en zip med råskann og innstillinger som sendes direkte til
+utvikleren.
 
 ## Kjøre fra kildekoden
 

@@ -56,9 +56,11 @@ Brother iPrint&Scan må kjøre i bakgrunnen (den starter vanligvis med Windows).
 ## Skanning: gråtone, svart-hvitt eller farge
 
 Velg under *Skanning → Resultat*:
-- **Gråtone** (standard): beholder blyantmerknader og gråtoner. Rundt 1 MB per side i PDF-en.
-- **Svart-hvitt:** ren svart/hvitt i 600 dpi i PDF-en. Skarpest utskrift og minst fil, rundt 100 kB per side. Lurt for store bøker. Skanneren skanner i gråtone, og appen gjør om til svart/hvitt etterpå, fordi det blir skarpere enn skannerens egen svart/hvitt-modus.
+- **Gråtone** (standard, anbefalt): hvitt papir og svart blekk, men de myke kantene fra skannet beholdes og strekene blir ikke tykkere. Noter, bjelker og fortegn klumper seg ikke sammen, så sidene er lettest å lese – også på nettbrett og med blekt trykk. Beholder blyantmerknader. Rundt 0,3–1 MB per side i PDF-en.
+- **Svart-hvitt:** ren svart/hvitt i 600 dpi i PDF-en. Minst fil, rundt 100 kB per side, men små noter og lavoppløste skann kan bli grovere enn i gråtone. Skanneren skanner i gråtone, og appen gjør om til svart/hvitt etterpå, fordi det blir skarpere enn skannerens egen svart/hvitt-modus.
 - **Farge:** for noter med farger. Største filer.
+
+Skann og bilder under 300 dpi (f.eks. 200 dpi) skaleres opp til 300 dpi før de rettes opp og forbedres. Det gir glattere streker.
 
 Bytter du resultat, endres siden du ser på med en gang. *Flere valg → Bruk resultat på alle sider* (også svartheten) gjør det samme for alle sidene i lista.
 
@@ -92,7 +94,7 @@ Titler skrives i samme stil overalt: «MARCH—BEYOND THE BLUE» blir **March - 
 Tips:
 - Er boka A5 eller mindre, velg et mindre **Område** (se over). Det sparer mye tid over 100 sider.
 - Rullehjulet ruller bare panelet. Det endrer ikke nedtrekkslister og tallfelt du tilfeldigvis står over.
-- Velg **Svart-hvitt**. En bok på 120 sider blir da rundt 11 MB, mot rundt 100 MB i gråtone.
+- Trenger du liten fil, velg **Svart-hvitt**: en bok på 120 sider blir rundt 11 MB, mot 40–100 MB i gråtone. Gråtone er lettere å lese.
 - Trykk boka godt ned mot glasset. Skyggen fra bokryggen fjernes automatisk når den ligger i margen. Ligger skyggen inne over notene, kan det bli en grå stripe igjen. Da kan du beskjære for hånd (dra med musa og trykk Enter).
 - Du kan skanne videre mens boka lagres. Fremdriften står nederst i vinduet.
 - Lukker du appen midt i, hentes sidene fram neste gang.
@@ -172,9 +174,9 @@ Bytter du PDF-side etter at du har lagret, blir dokumentene merket som ulagret. 
 
 **Flere valg → Gjør automatisk på nye sider:** rett opp, auto-crop, forbedre, fjern støv, hopp over tomme sider og del sider med flere sanger. Alt kan skrus av, og Ctrl+Z går tilbake til originalskannet.
 
-**Tynne streker** (notelinjer, halser, buer) blir aldri like mørke som notehodene i skannet. Forbedringen finner dem og gjør dem svarte og sammenhengende, uten at notehoder og bjelker blir tykkere.
+**Tynne streker** (notelinjer, halser, buer) blir aldri like mørke som notehodene i skannet. I svart-hvitt finner forbedringen dem og gjør dem svarte og sammenhengende, så de ikke faller bort. I gråtone beholdes de som i skannet, bare mørkere.
 
-**Svarthet (0–10)** bestemmer hvor svart blekket blir. Standard er 4, som gir samme strektykkelse som Canon-programmet. Endrer du tallet, oppdateres siden som vises med en gang.
+**Svarthet (0–10)** bestemmer hvor svart blekket blir. Standard er 4. Er trykket blekt, prøv 5–6. Endrer du tallet, oppdateres siden som vises med en gang.
 
 300 dpi er et godt utgangspunkt for noter. 600 dpi er for veldig små noter.
 
@@ -182,17 +184,30 @@ Bytter du PDF-side etter at du har lagret, blir dokumentene merket som ulagret. 
 
 ## Fant du en feil?
 
-*Flere valg → Rapporter feil …* samler versjon, Windows-versjon, skanner og de siste linjene fra loggen (uten
-brukernavnet ditt og personlige mappenavn) og åpner en ferdig utfylt sak på
-[GitHub](https://github.com/elha25/NoteScanner/issues). Du må ha en (gratis) GitHub-konto. Uten konto kan du velge
-*Lagre feilrapport-fil* og sende fila på e-post i stedet.
+*Flere valg → Rapporter feil …* har to valg:
 
-Sakene på GitHub er offentlige: ikke legg ved bilder av noter du ikke har rett til å dele.
+- **Åpne på GitHub:** en ferdig utfylt sak på [GitHub](https://github.com/elha25/NoteScanner/issues) med versjon,
+  Windows-versjon, **skannerinfo** (modell, driver, oppløsninger og formater skanneren støtter, glassplate/mater)
+  og de siste linjene fra loggen. Brukernavn, personlige mappenavn og nettverksadresser er fjernet. Du må ha en
+  (gratis) GitHub-konto. Sakene er offentlige: legg aldri ved bilder av noter der.
+- **Lagre feilrapport-fil:** en zip-fil i Dokumenter med det samme pluss hele skannerinfoen. Under *Ta med skann i
+  fila* velger du om skannene skal være med: siden som vises, hele dokumentet eller alle sidene. Da får fila
+  **råskannet** (slik det kom fra skanneren), siden slik den så ut i appen og innstillingene. Fila med skann sender
+  du direkte til utvikleren (e-post, OneDrive/Google Drive) – ikke i GitHub-saken. Skriv gjerne i saken at du har
+  en slik fil.
+
+**Råskann** lagres i `%LOCALAPPDATA%\NoteScanner\raaskann` og slettes av seg selv etter 14 dager (sider som fortsatt
+ligger i lista eller under «Lagret nylig» beholdes). Slå av under *Flere valg → Ta vare på råskann i 14 dager* hvis
+du vil spare plass – da kan skannene ikke tas med i en feilrapport.
+
+Feiler en skanning, skrives feilen til `skannelogg.txt`, og hvordan skanneren var stilt inn til
+`skannerinfo-feil.txt`. Begge tas med i feilrapporten.
 
 **Loggene** ligger i `%LOCALAPPDATA%\NoteScanner\logg` (lim inn i adressefeltet i Utforsker):
 - `feillogg.txt` – uventede feil, og tekstlesing som feilet
-- `skannelogg.txt` – tider og innstillinger for hver skanning
+- `skannelogg.txt` – tider og innstillinger for hver skanning, og skannefeil
+- `skannerinfo-feil.txt` – hvordan skanneren var stilt inn da siste skanning feilet
 - `krasj.txt` – hvis appen krasjet helt
 - `selvtest.txt` – resultatet av `NoteScanner.exe --selftest`
 
-Der ligger også økta (`session`) og «Lagret nylig» (`lagret`).
+Der ligger også økta (`session`), «Lagret nylig» (`lagret`) og råskannene (`raaskann`).

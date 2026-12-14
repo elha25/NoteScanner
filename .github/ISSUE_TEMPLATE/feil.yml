@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Takk for at du melder fra! Bruk gjerne **Flere valg → Rapporter feil** i appen – da fylles versjon og logg ut av seg selv.
-        **Ikke legg ved bilder av noter du ikke har rett til å dele** – saken er offentlig.
+        Takk for at du melder fra! Bruk gjerne **Flere valg → Rapporter feil** i appen – da fylles versjon, skannerinfo og logg ut av seg selv.
+        **Ikke legg ved bilder av noter** – saken er offentlig. Har du lagret en feilrapport-fil med skann, krysser du av under, så avtaler vi hvordan den sendes.
   - type: textarea
     id: hva
     attributes:
@@ -23,16 +23,23 @@ body:
     id: versjon
     attributes:
       label: Versjon
-      placeholder: "2.3.0"
+      placeholder: "2.4.0"
   - type: input
     id: skanner
     attributes:
       label: Skanner
-      placeholder: "Canon CanoScan LiDE 300 / Brother DCP-L2627DW / …"
+      placeholder: "Canon CanoScan LiDE 300 / Brother DCP-L2627DW / HP Color LaserJet Pro MFP M277dw / …"
+  - type: checkboxes
+    id: skann
+    attributes:
+      label: Skann
+      options:
+        - label: Jeg har en feilrapport-fil med skann (sendes ikke her)
   - type: textarea
     id: system
     attributes:
-      label: System
+      label: System og skanner
+      description: Fylles ut av appen. Nettverksadresser er fjernet.
       render: text
   - type: textarea
     id: logg

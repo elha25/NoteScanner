@@ -29,6 +29,32 @@ DATATYPE = {"color": (3, 24), "gray": (2, 8), "bw": (2, 8)}
 
 # Tider for siste skanning (vises i skannelogg.txt): oppkobling, selve skannet, dekoding
 last_timing: dict = {}
+# Innstillingene skanneren hadde da siste skanning feilet (til feilrapporten)
+last_failure: dict = {}
+
+# WIA-egenskaper som tas med i kortversjonen av skannerinfo (feilrapport på GitHub)
+P_VEND_DESC = 3        # produsent
+P_DEV_DESC = 4         # beskrivelse
+P_DEV_NAME = 7         # navn
+P_WIA_VERSION = 14
+P_DRIVER_VERSION = 15
+P_FIRMWARE = 1026
+P_DOC_CAPS = 3086      # 1 = mater, 2 = glassplate, 4 = tosidig
+P_DOC_SELECT = 3088
+P_ITEM_NAME = 4098
+
+FORMAT_NAMES = {
+    "{B96B3CAA-0728-11D3-9D7B-0000F81EF32E}": "MemoryBMP",
+    "{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}": "BMP",
+    "{B96B3CAC-0728-11D3-9D7B-0000F81EF32E}": "EMF",
+    "{B96B3CAD-0728-11D3-9D7B-0000F81EF32E}": "WMF",
+    "{B96B3CAE-0728-11D3-9D7B-0000F81EF32E}": "JPEG",
+    "{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}": "PNG",
+    "{B96B3CB0-0728-11D3-9D7B-0000F81EF32E}": "GIF",
+    "{B96B3CB1-0728-11D3-9D7B-0000F81EF32E}": "TIFF",
+    "{B96B3CB2-0728-11D3-9D7B-0000F81EF32E}": "EXIF",
+    "{6F120719-F1A8-4E07-9ADE-9B64C63A3DCC}": "RAW",
+}
 
 
 class ScannerError(RuntimeError):
@@ -262,7 +288,18 @@ def scan(dpi: int = 300, mode: str = "gray", device_id: str | None = None,
         # BMP er raskest (ingen PNG-koding etter skannet), men bare hvis driveren sier den kan det –
         # et mislykket forsøk kan ellers bety at siden skannes to ganger
         fmt = "bmp" if (not fmts or WIA_FORMAT_BMP in fmts) else "png"
-        image = item.Transfer(WIA_FORMAT_BMP if fmt == "bmp" else WIA_FORMAT_PNG)
+        try:
+            image = item.Transfer(WIA_FORMAT_BMP if fmt == "bmp" else WIA_FORMAT_PNG)
+        except Exception:
+            # Ta vare på hva skanneren var stilt inn på – det er det første som trengs for å finne feilen
+            try:
+                last_failure.clear()
+                last_failure.update(time=time.strftime("%Y-%m-%d %H:%M:%S"), dpi=dpi, mode=mode, area_mm=area_mm,
+                                    fmt=fmt, formats=_format_names(fmts), timing=dict(last_timing),
+                                    props="\n".join(_describe_props(item.Properties)))
+            except Exception:  # noqa: BLE001
+                pass
+            raise
         t2 = time.perf_counter()
         data = bytes(image.FileData.BinaryData)
         t3 = time.perf_counter()
@@ -289,3 +326,116 @@ def scan(dpi: int = 300, mode: str = "gray", device_id: str | None = None,
     last_timing["decode"] = time.perf_counter() - t
     last_timing["lines"] = arr.shape[0]
     return arr
+
+
+# ================================================================ skannerinfo til feilrapporter
+
+def _format_names(fmts) -> str:
+    return ", ".join(sorted(FORMAT_NAMES.get(str(f).upper(), str(f)) for f in fmts)) or "-"
+
+
+def _short(v, n: int = 160) -> str:
+    t = str(v)
+    return t if len(t) <= n else t[:n] + "…"
+
+
+def _describe_props(props) -> list[str]:
+    """Alle WIA-egenskaper som tekst: id, navn, verdi og lovlige verdier."""
+    lines = []
+    for i in range(1, props.Count + 1):
+        try:
+            p = props.Item(i)
+            pid, name = int(p.PropertyID), str(p.Name)
+            try:
+                val = "<liste>" if p.IsVector else _short(p.Value)
+            except Exception:  # noqa: BLE001
+                val = "?"
+            extra = ""
+            try:
+                st = int(p.SubType)
+                if st == 1:
+                    extra = f"  [{p.SubTypeMin}–{p.SubTypeMax}, steg {p.SubTypeStep}]"
+                elif st in (2, 3):
+                    extra = "  [" + _short(",".join(str(v) for v in p.SubTypeValues), 200) + "]"
+            except Exception:  # noqa: BLE001
+                pass
+            ro = " (kun lesing)" if getattr(p, "IsReadOnly", False) else ""
+            lines.append(f"  {pid:5d} {name}: {val}{ro}{extra}")
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"  ? (kunne ikke lese: {e})")
+    return lines
+
+
+def _pv(props, pid: int) -> str:
+    p = _prop(props, pid)
+    try:
+        return str(p.Value) if p is not None else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def diagnose(device_id: str | None = None) -> dict:
+    """Alt WIA forteller om skannerne: {"text": full liste, "summary": noen få linjer}. Kobler til skanneren,
+    men skanner ikke. Kan ta noen sekunder for nettverksskannere."""
+    if not available():
+        return {"text": "Skannerinfo finnes bare på Windows.", "summary": "Skanner: (ikke Windows)"}
+
+    def work():
+        import win32com.client
+        dm = win32com.client.Dispatch("WIA.DeviceManager")
+        out, summary = [], []
+        names = []
+        for i in range(1, dm.DeviceInfos.Count + 1):
+            d = dm.DeviceInfos.Item(i)
+            kind = {1: "skanner", 2: "kamera", 3: "video"}.get(int(d.Type), str(d.Type))
+            out.append(f"== WIA-enhet {i} ({kind}) ==")
+            out += _describe_props(d.Properties)
+            if int(d.Type) == WIA_DEVICE_SCANNER:
+                names.append(_pv(d.Properties, P_DEV_NAME) or str(d.DeviceID))
+        summary.append("WIA-skannere: " + (", ".join(names) if names else "ingen"))
+        try:
+            dev = _connect(device_id)
+        except Exception as e:  # noqa: BLE001
+            msg = str(e) if isinstance(e, ScannerError) else explain(e)
+            out.append(f"Klarte ikke å koble til skanneren: {msg}")
+            summary.append(f"Tilkobling feilet: {msg}")
+            return {"text": "\n".join(out), "summary": "\n".join(summary)}
+        dp = dev.Properties
+        out.append("== Tilkoblet skanner ==")
+        out += _describe_props(dp)
+        summary.append(f"Tilkoblet: {_pv(dp, P_DEV_NAME)} ({_pv(dp, P_VEND_DESC)}) – {_pv(dp, P_DEV_DESC)}; "
+                       f"WIA {_pv(dp, P_WIA_VERSION) or '?'}, driver {_pv(dp, P_DRIVER_VERSION) or '?'}"
+                       + (f", fastvare {_pv(dp, P_FIRMWARE)}" if _pv(dp, P_FIRMWARE) else ""))
+        caps = _pv(dp, P_DOC_CAPS)
+        if caps:
+            summary.append(f"Arkmater: egenskaper={caps} (1 mater, 2 glass, 4 tosidig), valgt={_pv(dp, P_DOC_SELECT)}")
+        try:
+            out.append("Kommandoer: " + ", ".join(str(c.Name) for c in dev.Commands))
+            out.append("Hendelser (knapper): " + ", ".join(str(e.Name) for e in dev.Events))
+        except Exception:  # noqa: BLE001
+            pass
+
+        def item_info(it, label):
+            ip = it.Properties
+            name = _pv(ip, P_ITEM_NAME) or label
+            fm = _format_names(_formats(it))
+            out.append(f"== Del {label}: {name} ==")
+            out.append(f"  formater: {fm}")
+            out.extend(_describe_props(ip))
+            summary.append(f"Del {label} «{name}»: formater {fm}; dpi {_valid(ip, P_HRES)}; "
+                           f"datatyper {_valid(ip, P_DATATYPE)}; bitdybde {_valid(ip, P_DEPTH)}; "
+                           f"maks {_max(ip, P_XEXT)}x{_max(ip, P_YEXT)} px")
+            try:
+                for j in range(1, it.Items.Count + 1):        # WIA 2.0: glassplate/mater som underdeler
+                    item_info(it.Items.Item(j), f"{label}.{j}")
+            except Exception:  # noqa: BLE001
+                pass
+
+        for k in range(1, dev.Items.Count + 1):
+            item_info(dev.Items.Item(k), str(k))
+        return {"text": "\n".join(out), "summary": "\n".join(summary)}
+
+    try:
+        return _with_com(work)
+    except Exception as e:  # noqa: BLE001
+        return {"text": f"Skannerinfo feilet: {e}", "summary": f"Skannerinfo feilet: {e}"}

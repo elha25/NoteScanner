@@ -10,6 +10,7 @@ programmappa byttes ut ved hver oppdatering og er ikke skrivbar ved en installas
 from __future__ import annotations
 
 import os
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -37,6 +38,13 @@ def session_dir() -> Path:
 
 def archive_dir() -> Path:
     return data_dir() / "lagret"
+
+
+def raw_dir() -> Path:
+    """Råskann slik de kom fra skanneren (til feilrapporter). Slettes etter 14 dager, se app._purge_raw."""
+    d = data_dir() / "raaskann"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def log_dir() -> Path:
@@ -72,7 +80,34 @@ def sanitize(text: str) -> str:
     user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
     if len(user) > 2:
         out = out.replace(f"\\{user}\\", "\\%USERNAME%\\").replace(f"/{user}/", "/%USERNAME%/")
+    # nettverksskannere oppgir adresser – de hører ikke hjemme i en offentlig sak
+    out = _MAC_RE.sub("xx:xx:xx:xx:xx:xx", out)
+    out = _UUID_RE.sub(r"\1xxxxxxxxxxxx", out)          # WSD-adresser har ofte MAC-adressen bakerst
+    out = _IPV4_RE.sub(_mask_ipv4, out)
+    out = _IPV6_RE.sub(lambda m: "x:x::x" if ("::" in m.group(0) or m.group(0).count(":") >= 7) else m.group(0), out)
+    host = os.environ.get("COMPUTERNAME") or ""
+    if len(host) > 2:
+        out = re.sub(re.escape(host), "%COMPUTERNAME%", out, flags=re.IGNORECASE)
     return out
+
+
+def _mask_ipv4(m: re.Match) -> str:
+    """Skjul IPv4-adresser, men ikke versjonsnumre som 6.8.0.2: private adresser alltid, andre bare når de står
+    i en adresse (http://…, \\\\…, @…, «IP …») eller har port/sti etter seg."""
+    ip, text, a, b = m.group(0), m.string, m.start(), m.end()
+    o = [int(x) for x in ip.split(".")]
+    private = o[0] in (10, 127) or (o[0] == 192 and o[1] == 168) or (o[0] == 172 and 16 <= o[1] <= 31) \
+        or (o[0] == 169 and o[1] == 254)
+    before, after = text[max(0, a - 12):a], text[b:b + 1]
+    context = before.endswith(("//", "\\\\", "@", "[")) or after in (":", "/", "]") or \
+        re.search(r"(?i)\b(ip|adresse|address|host)\W*$", before) is not None
+    return "x.x.x.x" if private or context else ip
+
+
+_UUID_RE = re.compile(r"(uuid:[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-)[0-9A-Fa-f]{12}")
+_MAC_RE = re.compile(r"\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b")
+_IPV4_RE = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])")
+_IPV6_RE = re.compile(r"(?<![0-9A-Za-z:])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:%\w+)?(?![0-9A-Za-z:])")
 
 
 def append_log(name: str, text: str) -> Path:

@@ -25,7 +25,7 @@ from PySide6.QtGui import QAction, QColor, QIcon, QDesktopServices, QFontMetrics
     QPainterPath, QPen, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, \
-    QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, \
+    QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, \
     QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QStatusBar, QStyle, \
     QStyledItemDelegate, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QAbstractSpinBox, \
     QListWidget, QListWidgetItem
@@ -136,6 +136,7 @@ class Page:
     thumb_pm: QPixmap | None = None
     orig: bytes | None = None    # hele skannet (rettet opp, ikke beskåret) – for «Tilbakestill beskjæring»
     hidden_meta: DocMeta | None = None   # dokumentet siden startet før «Én bok» (tilbake ved «Auto»)
+    raws: list = field(default_factory=list)   # filnavn i paths.raw_dir(): skannet slik det kom fra skanneren
 
     @property
     def img(self) -> np.ndarray:
@@ -297,6 +298,35 @@ def same_song(title: str, part: str, cur_title: str, cur_part: str) -> bool:
     def norm(t):     # stemmer må være helt like – «Kornett 1» og «Kornett 2» er ikke samme stemme
         return re.sub(r"[^a-zæøåäöü0-9]", "", (t or "").lower())
     return norm(part) == norm(cur_part)
+
+
+LOWRES_DPI = 290        # under dette skaleres skann/importer opp til 300 dpi før behandlingen
+_raw_seq = itertools.count()
+
+
+def store_raw(img: np.ndarray, dpi: int, info: dict) -> str | None:
+    """Lagre skannet urørt (JPEG 95) med en liten beskrivelse ved siden av, til feilrapporter.
+    Returnerer filnavnet i paths.raw_dir(), eller None hvis det ikke gikk."""
+    try:
+        name = f"r{int(time.time() * 1000)}_{next(_raw_seq)}"
+        d = paths.raw_dir()
+        _atomic_write(d / f"{name}.jpg", proc.encode_jpg(img, 95))
+        meta = {"tid": datetime.now().isoformat(timespec="seconds"), "versjon": APP_VERSION, "dpi": dpi,
+                "storrelse_px": [int(img.shape[1]), int(img.shape[0])], "farge": img.ndim == 3, **info}
+        _atomic_write(d / f"{name}.json", json.dumps(meta, ensure_ascii=False, indent=1, default=str).encode("utf-8"))
+        return f"{name}.jpg"
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def upscale_lowres(img: np.ndarray, dpi: int) -> tuple[np.ndarray, int]:
+    """Lavoppløste skann (f.eks. 200 dpi) skaleres opp til 300 dpi før opprettingen og forbedringen.
+    Da blir rotasjonen og de myke kantene i gråtone mye penere, og notene lettere å lese."""
+    if dpi and 50 <= dpi < LOWRES_DPI and min(img.shape[:2]) >= proc.MIN_SIDE:
+        f = 300 / dpi
+        if img.shape[0] * img.shape[1] * f * f <= 80e6:
+            return cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_LANCZOS4), 300
+    return img, dpi
 
 
 def process_scan(img: np.ndarray, dpi: int, o: dict) -> dict:
@@ -860,14 +890,22 @@ class ProcessThread(QueueThread):
                 if img is None:
                     raise RuntimeError(f"Klarte ikke å lese {Path(job['path']).name}")
                 dpi = image_dpi(job["path"], dpi)
-            res.update(process_scan(img, dpi, job["opts"]))
+            o = job["opts"]
+            if o.get("keep_raw", True):
+                ref = store_raw(img, dpi, {
+                    "kilde": Path(job["path"]).name if job["path"] else "skanner",
+                    "skanner": o.get("scanner_name", ""), "skanneinfo": o.get("scan_info") or {},
+                    "innstillinger": {k: v for k, v in o.items() if k not in ("scan_info", "scanner_name")}})
+                res["raws"] = [ref] if ref else []
+            img, dpi = upscale_lowres(img, dpi)
+            res.update(process_scan(img, dpi, o))
             res["dpi"] = dpi
         except Exception as e:  # noqa: BLE001
             res["error"] = str(e)
         extra = res.pop("extra", [])
         self.done.emit(res)
         for part in extra:
-            self.done.emit({**part, "source": res["source"], "dpi": res["dpi"]})
+            self.done.emit({**part, "source": res["source"], "dpi": res["dpi"], "raws": res.get("raws") or []})
 
 
 class OcrThread(QueueThread):
@@ -1049,6 +1087,10 @@ class MainWindow(QMainWindow):
         if self.auto_update.isChecked():
             QTimer.singleShot(5000, lambda: self.check_updates(manual=False))
         QTimer.singleShot(0, self._offer_restore)
+        if self._mode_switched:
+            QTimer.singleShot(4000, lambda: self.status.showMessage(
+                "Nytt i 2.4.0: Resultat er satt til Gråtone – den er nå lettere å lese enn svart-hvitt. "
+                "Du kan bytte tilbake under Skanning.", 20000))
         self._purge_archive()
         self._refresh_archive()
 
@@ -1498,10 +1540,15 @@ class MainWindow(QMainWindow):
         ml.addWidget(self.auto_update)
         b_bug = QPushButton("  Rapporter feil …")
         b_bug.setIcon(icons.icon("text", C["text"], 16))
-        b_bug.setToolTip("Åpner en ferdig utfylt feilmelding på GitHub (versjon og logg, uten personlige "
-                         "mappenavn og uten bilder av notene)")
+        b_bug.setToolTip("Feilmelding på GitHub (versjon, skannerinfo og logg, uten personlige mappenavn og uten "
+                         "bilder av notene), eller en feilrapport-fil med skann som du sender til utvikleren")
         b_bug.clicked.connect(self.report_bug)
         ml.addWidget(b_bug)
+        self.keep_raw = QCheckBox(f"Ta vare på råskann i {ARCHIVE_DAYS} dager")
+        self.keep_raw.setToolTip("Skannet slik det kom fra skanneren lagres i NoteScanner-datamappa, så det kan tas "
+                                 "med i en feilrapport hvis noe blir feil. Slettes av seg selv etter "
+                                 f"{ARCHIVE_DAYS} dager (sider som fortsatt ligger i lista beholdes).")
+        ml.addWidget(self.keep_raw)
         sl.addWidget(self.more)
         sl.addStretch(1)
 
@@ -1620,7 +1667,7 @@ class MainWindow(QMainWindow):
     # ================================================================ innstillinger
     _CHECKS = (("auto_deskew", "true"), ("auto_crop", "true"), ("auto_enhance", "true"),
                ("auto_despeckle", "false"), ("skip_blank", "true"), ("auto_name", "true"),
-               ("split_songs", "true"), ("auto_update", "true"))
+               ("split_songs", "true"), ("auto_update", "true"), ("keep_raw", "true"))
 
     def _num(self, key: str, default, typ=int):
         """Tall fra innstillingene – en ødelagt verdi skal aldri hindre appen i å starte."""
@@ -1639,6 +1686,12 @@ class MainWindow(QMainWindow):
         if mode not in ("gray", "bw", "color"):   # innstillinger fra versjon 1
             old_mode, old_enh = self._num("mode", 0, int), self._num("enhance_mode", 0, int)
             mode = "color" if old_mode == 1 else "bw" if (old_mode == 2 or old_enh == 1) else "gray"
+        self._mode_switched = False
+        if s.value("gray_default_v24") != "done":
+            # 2.4.0: ny, skånsom gråtone er lettere å lese enn svart-hvitt – bytt én gang (kan byttes tilbake)
+            self._mode_switched = mode == "bw"
+            mode = "gray" if mode == "bw" else mode
+            s.setValue("gray_default_v24", "done")
         self.mode_seg.setValue(mode)
         self.split_seg.setValue(s.value("split_mode") if s.value("split_mode") in ("auto", "book") else "auto")
         self.margin.setValue(self._num("margin", 5.0, float))
@@ -1698,7 +1751,8 @@ class MainWindow(QMainWindow):
 
     def _update_hints(self):
         self.mode_hint.setText({
-            "gray": "Beholder blyant og gråtoner. Rundt 1 MB per side i PDF-en.",
+            "gray": "Anbefalt. Hvitt papir og svart blekk med myke kanter – lettest å lese. Beholder blyant. "
+                    "Rundt 0,3–1 MB per side.",
             "bw": "Skarpest og minst fil, rundt 50–150 kB per side. Lurt for store bøker.",
             "color": "Til noter med farger. Største filer.",
         }[self.mode])
@@ -2173,13 +2227,16 @@ class MainWindow(QMainWindow):
                 "deskew": self.auto_deskew.isChecked(), "crop": self.auto_crop.isChecked(),
                 "margin": self.margin.value(), "despeckle": self.auto_despeckle.isChecked(),
                 "skip_blank": self.skip_blank.isChecked(), "rotate": self.rotate.currentData(),
-                "split_songs": self.split_songs.isChecked()}
+                "split_songs": self.split_songs.isChecked(), "keep_raw": self.keep_raw.isChecked()}
 
     def add_page(self, img: np.ndarray, dpi: int, source: str = "", scan_s: float | None = None,
-                 replace_id: int | None = None):
+                 replace_id: int | None = None, scan_info: dict | None = None):
         """Legg en ny side i køen for behandling (skjer i bakgrunnen)."""
         o = self._opts()
         o["scan_s"] = scan_s
+        if scan_info is not None:
+            o["scan_info"] = scan_info
+            o["scanner_name"] = self._scanner_name
         o["area_name"] = self.area.currentText().split(" – ")[0] if self.area.currentData() != "full" else ""
         if replace_id is not None:
             o["replace_id"] = replace_id
@@ -2204,7 +2261,7 @@ class MainWindow(QMainWindow):
             self._replace_page(res)
             return
         page = Page(res["png"], res["dpi"], thumb_arr=res["thumb"], history=res["history"], bw=res["bw"],
-                    last_op=res["last_op"], orig=res.get("orig"))
+                    last_op=res["last_op"], orig=res.get("orig"), raws=list(res.get("raws") or []))
         _cache_put(page.id, page.ver, res["arr"])
         if not self.pages:
             page.meta = DocMeta()
@@ -2285,7 +2342,8 @@ class MainWindow(QMainWindow):
             new = []
             for part in parts[1:]:
                 np_ = Page(part["png"], res["dpi"], thumb_arr=part["thumb"], history=part["history"],
-                           bw=pg.bw or part["bw"], last_op=part["last_op"], orig=part.get("orig"))
+                           bw=pg.bw or part["bw"], last_op=part["last_op"], orig=part.get("orig"),
+                           raws=list(pg.raws))
                 _cache_put(np_.id, np_.ver, part["arr"])
                 new.append(np_)
             self.pages[i + 1:i + 1] = new
@@ -2317,6 +2375,8 @@ class MainWindow(QMainWindow):
         pg.history = ([old] + raw)[-HISTORY_STEPS:]
         pg.png, pg.last_op, pg.orig = res["png"], res["last_op"], res.get("orig")
         pg.bw = pg.bw or res["bw"]
+        if res.get("raws"):
+            pg.raws = list(res["raws"])
         pg.ver += 1
         _cache_put(pg.id, pg.ver, res["arr"])
         pg.thumb_arr, pg.thumb_pm = res["thumb"], None
@@ -2517,6 +2577,7 @@ class MainWindow(QMainWindow):
             top.push(stack(top.img, bot.img))
             top.last_op = ""
         top.orig = orig
+        top.raws = top.raws + [r for r in bot.raws if r not in top.raws]
         if top.section is None and bot.section:
             top.section = bot.section
         if bot.meta is not None and i + 1 < len(self.pages) and self.pages[i + 1].meta is None:
@@ -2747,12 +2808,14 @@ class MainWindow(QMainWindow):
 
     def _scan_finished(self, img, secs: float):
         rid, self._active_replace = self._active_replace, None   # før neste skanning i køen starter
+        info = {"valgt_dpi": self._scan_dpi, "sekunder": round(secs, 2),
+                "omrade": self.area.currentText().split(" – ")[0], **dict(scanner.last_timing)}
         self._end_scan_thread()
         dpi = self._actual_dpi(img)
         self._log_scan_time(img, secs, dpi)
         if dpi != self._scan_dpi:
             self.status.showMessage(f"Skanneren brukte {dpi} dpi, ikke {self._scan_dpi} – se skannelogg.txt.", 10000)
-        self.add_page(img, dpi, scan_s=secs, replace_id=rid)
+        self.add_page(img, dpi, scan_s=secs, replace_id=rid, scan_info=info)
 
     def _actual_dpi(self, img) -> int:
         """Oppløsningen skanneren faktisk brukte (noen drivere overstyrer det appen ber om)."""
@@ -2792,6 +2855,19 @@ class MainWindow(QMainWindow):
         paths.append_log("skannelogg.txt", line)
 
     def _scan_failed(self, msg):
+        try:
+            paths.append_log("skannelogg.txt", f"{datetime.now():%Y-%m-%d %H:%M:%S}  v{APP_VERSION}  FEIL: {msg}  "
+                                               f"skanner={self._scanner_name}  dpi={self._scan_dpi}\n")
+            if scanner.last_failure:
+                f = dict(scanner.last_failure)
+                props = f.pop("props", "")
+                (paths.log_dir() / "skannerinfo-feil.txt").write_text(
+                    f"Siste skannefeil: {msg}\nSkanner: {self._scanner_name}\n"
+                    + "\n".join(f"{k}: {v}" for k, v in f.items()) + "\n\nInnstillinger i skanneren:\n" + props,
+                    encoding="utf-8")
+                scanner.last_failure.clear()
+        except OSError:
+            pass
         self._active_replace = None
         self._wia_device = None        # skanneren som startet appen kan være koblet fra – bruk valget i lista
         self._scan_queue.clear()       # ikke fortsett med flere skanninger etter en feil
@@ -2977,7 +3053,7 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _page_json(p: Page) -> dict:
         return {"id": p.id, "dpi": p.dpi, "bw": p.bw, "manual": p.manual, "ocr_state": p.ocr_state,
-                "section": p.section, "meta": p.meta.to_json() if p.meta else None,
+                "section": p.section, "meta": p.meta.to_json() if p.meta else None, "raws": p.raws,
                 "sug": ({k: getattr(p.sug, k) for k in ("title", "part", "composer", "engine")}
                         | {"header_mm": float(p.sug.header_mm), "title_mm": float(p.sug.title_mm),
                            "staff_mm": float(getattr(p.sug, "staff_mm", 0.0))}) if p.sug is not None else None}
@@ -3041,6 +3117,27 @@ class MainWindow(QMainWindow):
                 age = (now - datetime.fromtimestamp(d.stat().st_mtime)).days if d.exists() else 0
             if age >= ARCHIVE_DAYS:
                 shutil.rmtree(d, ignore_errors=True)
+
+    def _purge_raw(self):
+        """Slett råskann eldre enn ARCHIVE_DAYS dager som ingen side i lista eller «Lagret nylig» bruker."""
+        used = {r for p in self.pages for r in p.raws}
+        for _d, info in self._archive_entries():
+            for it in info.get("pages") or []:
+                if isinstance(it, dict):
+                    used.update(self._raws_of(it))
+        now = time.time()
+        try:
+            for f in paths.raw_dir().iterdir():
+                ref = f.with_suffix(".jpg").name
+                if ref in used:
+                    continue
+                try:
+                    if now - f.stat().st_mtime >= ARCHIVE_DAYS * 86400:
+                        f.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        except OSError:
+            pass
 
     def _refresh_archive(self):
         entries = self._archive_entries()
@@ -3119,7 +3216,7 @@ class MainWindow(QMainWindow):
             except OSError:
                 orig = None
             p = Page(png, self._safe_int(it.get("dpi"), 300), bw=bool(it.get("bw")), manual=True,
-                     section=it.get("section"), orig=orig)
+                     section=it.get("section"), orig=orig, raws=self._raws_of(it))
             t = d / f"t{k}.png"
             if t.exists():
                 try:
@@ -3160,6 +3257,11 @@ class MainWindow(QMainWindow):
                                 "overskrives samme PDF." + extra, 8000)
 
     @staticmethod
+    def _raws_of(it: dict) -> list:
+        r = it.get("raws")
+        return [str(x) for x in r if isinstance(x, str) and re.fullmatch(r"r[\w]+\.jpg", x)] if isinstance(r, list) else []
+
+    @staticmethod
     def _safe_int(v, default: int) -> int:
         try:
             return int(v)
@@ -3195,7 +3297,7 @@ class MainWindow(QMainWindow):
             self._session_dirty.clear()
             data = {"version": 2, "current": self.cur_id, "split_mode": self.split_mode, "pages": [{
                 "id": p.id, "dpi": p.dpi, "bw": p.bw, "manual": p.manual, "ocr_state": p.ocr_state,
-                "section": p.section,
+                "section": p.section, "raws": p.raws,
                 "meta": p.meta.to_json() if p.meta else None,
                 "sug": ({k: getattr(p.sug, k) for k in ("title", "part", "composer", "engine")}
                         | {"header_mm": float(p.sug.header_mm), "title_mm": float(p.sug.title_mm),
@@ -3240,6 +3342,7 @@ class MainWindow(QMainWindow):
         finally:
             self._session_ready = True
             self._schedule_session()
+            QTimer.singleShot(3000, self._purge_raw)
 
     def _restore(self):
         f = self.session_dir / "session.json"
@@ -3280,7 +3383,7 @@ class MainWindow(QMainWindow):
             png, thumb, orig = files[it["id"]]
             keep_id = it["id"] if isinstance(it["id"], int) and self._index(it["id"]) < 0 else None
             p = Page(png, self._safe_int(it.get("dpi"), 300), bw=bool(it.get("bw")), manual=bool(it.get("manual")),
-                     section=it.get("section"), orig=orig)
+                     section=it.get("section"), orig=orig, raws=self._raws_of(it))
             if keep_id is not None:
                 p.id = keep_id          # samme id som filene i økta – ingenting må skrives om
             if thumb:
@@ -3478,32 +3581,164 @@ class MainWindow(QMainWindow):
         self._run_bg(lambda cb: updater.download(rel, cb), ok, failed, with_progress=True, on_progress=prog)
 
     def report_bug(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Rapporter feil")
+        lay = QVBoxLayout(dlg)
+        lay.setSpacing(10)
+        intro = QLabel(
+            "<b>Åpne på GitHub</b> lager en ferdig utfylt feilmelding med versjon, systeminfo, skannerinfo "
+            "(modell, driver og hva skanneren støtter) og de siste linjene i loggen. Personlige mappenavn og "
+            "nettverksadresser er fjernet. Du trenger en gratis GitHub-konto. Saken er offentlig – legg aldri ved "
+            "bilder av noter der.<br><br>"
+            "<b>Lagre feilrapport-fil</b> lager en zip-fil i Dokumenter med det samme, hele skannerinfoen og – hvis "
+            "du velger det under – skannene. Fila med skann sender du direkte til utvikleren (f.eks. på e-post), "
+            "ikke i GitHub-saken. Skriv gjerne i saken at du har en slik fil.")
+        intro.setWordWrap(True)
+        intro.setTextFormat(Qt.RichText)
+        intro.setMinimumWidth(460)
+        lay.addWidget(intro)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Ta med skann i fila:"))
+        pick = QComboBox()
+        pick.addItem("Ingen", "none")
+        cur = self.current()
+        if cur is not None:
+            pick.addItem("Siden som vises", "page")
+            s0, e0 = self._doc_of(self.current_index())
+            if e0 - s0 > 1:
+                pick.addItem(f"Hele dokumentet ({e0 - s0} sider)", "doc")
+            if len(self.pages) > max(1, e0 - s0):
+                pick.addItem(f"Alle sider i lista ({len(self.pages)})", "all")
+            pick.setCurrentIndex(1)
+        row.addWidget(pick, 1)
+        lay.addLayout(row)
+        hint = QLabel()
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+
+        def upd_hint():
+            n = len(self._bug_pages(pick.currentData()))
+            raws = sum(1 for p in self._bug_pages(pick.currentData()) for r in p.raws if (paths.raw_dir() / r).exists())
+            hint.setText("" if not n else
+                         f"{n} side(r) – ferdig side, delbehandlet bilde og {raws} råskann. "
+                         + ("" if raws or not self.keep_raw.isChecked() else "(Råskann finnes bare for sider skannet "
+                            "med versjon 2.4.0 eller nyere.) ")
+                         + ("" if self.keep_raw.isChecked() else "«Ta vare på råskann» er slått av under Flere valg."))
+        pick.currentIndexChanged.connect(lambda *_: upd_hint())
+        upd_hint()
+        lay.addWidget(hint)
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        b_web = QPushButton("Åpne på GitHub")
+        b_zip = QPushButton("Lagre feilrapport-fil")
+        b_no = QPushButton("Avbryt")
+        for b in (b_web, b_zip, b_no):
+            b.setCursor(Qt.PointingHandCursor)
+            btns.addWidget(b)
+        lay.addLayout(btns)
+        choice = {}
+        b_web.clicked.connect(lambda: (choice.update(what="web"), dlg.accept()))
+        b_zip.clicked.connect(lambda: (choice.update(what="zip"), dlg.accept()))
+        b_no.clicked.connect(dlg.reject)
+        if not dlg.exec() or not choice:
+            return
+        what, scope = choice["what"], pick.currentData()
+        pages = self._bug_pages(scope) if what == "zip" else []
         info = bugreport.system_info(APP_VERSION, {
             "Skanner": self._scanner_name, "Tekstlesing": ocr.available_engine() or "ingen",
             "Oppløsning": self.dpi.currentData(), "Resultat": self.mode, "Område": self.area.currentData(),
             "Oppdeling": self.split_mode, "Sider i lista": len(self.pages)})
-        box = QMessageBox(self)
-        box.setWindowTitle("Rapporter feil")
-        box.setText("Feilmeldingen åpnes på GitHub, ferdig utfylt med versjon, systeminfo og de siste linjene i "
-                    "loggen (personlige mappenavn er fjernet). Du trenger en gratis GitHub-konto.\n\n"
-                    "Beskriv hva du gjorde og hva som gikk galt. Legg ikke ved bilder av noter du ikke har rett "
-                    "til å dele – saken er offentlig.\n\nUten GitHub-konto: lagre en feilrapport-fil og send den "
-                    "til den som ga deg appen.")
-        b_web = box.addButton("Åpne på GitHub", QMessageBox.AcceptRole)
-        b_zip = box.addButton("Lagre feilrapport-fil", QMessageBox.ActionRole)
-        box.addButton("Avbryt", QMessageBox.RejectRole)
-        box.exec()
-        if box.clickedButton() is b_web:
-            QDesktopServices.openUrl(QUrl(bugreport.issue_url(APP_VERSION, info, bugreport.log_excerpt()),
-                                          QUrl.TolerantMode))
-        elif box.clickedButton() is b_zip:
+        self.status.showMessage("Henter skannerinfo …")
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+
+        def done(diag):
+            QApplication.restoreOverrideCursor()
+            self.status.clearMessage()
+            full = bugreport.with_scanner(info, diag.get("summary", ""))
+            if what == "web":
+                QDesktopServices.openUrl(QUrl(bugreport.issue_url(APP_VERSION, full, bugreport.log_excerpt()),
+                                              QUrl.TolerantMode))
+                return
+            QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                out = bugreport.save_zip(APP_VERSION, info)
+                out = bugreport.save_zip(APP_VERSION, full, scanner_text=diag.get("text", ""),
+                                         entries=self._bug_entries(pages))
             except OSError as e:
+                QApplication.restoreOverrideCursor()
                 QMessageBox.warning(self, "Rapporter feil", f"Klarte ikke å lagre: {e}")
                 return
-            QMessageBox.information(self, "Rapporter feil", f"Lagret:\n{out}")
+            QApplication.restoreOverrideCursor()
+            mb = out.stat().st_size / 1e6
+            extra = ("\n\nFila inneholder skann av notene. Send den direkte til utvikleren (f.eks. på e-post eller "
+                     "via OneDrive/Google Drive) – ikke legg den ved GitHub-saken, den er offentlig."
+                     if pages else "\n\nFila inneholder ingen bilder og kan legges ved GitHub-saken.")
+            QMessageBox.information(self, "Rapporter feil", f"Lagret ({mb:.1f} MB):\n{out}{extra}")
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(out.parent)))
+
+        def failed(msg):
+            done({"text": f"Skannerinfo feilet: {msg}", "summary": f"Skannerinfo feilet: {msg}"})
+        self._scanner_diag(done, failed)
+
+    def _bug_pages(self, scope: str) -> list:
+        if scope == "page":
+            return [self.current()] if self.current() is not None else []
+        if scope == "doc" and self.current() is not None:
+            s0, e0 = self._doc_of(self.current_index())
+            return self.pages[s0:e0]
+        if scope == "all":
+            return list(self.pages)
+        return []
+
+    def _bug_entries(self, pages: list) -> list:
+        """Filene som skal i feilrapport-fila for de valgte sidene. Råskann deles av flere sider (én bokside kan
+        bli flere sanger) og legges bare inn én gang."""
+        out, seen = [], set()
+        for k, p in enumerate(pages, 1):
+            base = f"side-{k:03d}"
+            out.append((f"{base}/ferdig.png", p.png))
+            if p.orig is not None:
+                out.append((f"{base}/delbehandlet.jpg", p.orig))
+            idx = self._index(p.id)
+            s0 = self._doc_of(idx)[0] if idx >= 0 else idx
+            m = self.pages[s0].meta if s0 >= 0 else None
+            info = {"side_i_lista": idx + 1, "dpi": p.dpi, "svart_hvitt": p.bw, "siste_steg": p.last_op,
+                    "angresteg": len(p.history), "sangnavn": p.section, "raaskann": p.raws,
+                    "dokument": ({"tittel": m.title, "stemme": m.part, "komponist": m.composer} if m else None),
+                    "tekstlesing": ({k2: getattr(p.sug, k2, None) for k2 in ("title", "part", "composer", "engine")}
+                                    | {k2: float(getattr(p.sug, k2, 0.0) or 0.0)
+                                       for k2 in ("header_mm", "title_mm", "staff_mm")}) if p.sug is not None else None,
+                    "innstillinger": self._opts() | {"pdf_side": self.pagesize.currentText(),
+                                                     "valgt_dpi": self.dpi.currentData(),
+                                                     "omrade": self.area.currentText(), "oppdeling": self.split_mode}}
+            out.append((f"{base}/info.json", json.dumps(info, ensure_ascii=False, indent=1, default=str).encode("utf-8")))
+            for r in p.raws:
+                if r in seen:
+                    continue
+                seen.add(r)
+                f = paths.raw_dir() / r
+                if f.exists():
+                    out.append((f"raaskann/{r}", f))
+                    j = f.with_suffix(".json")
+                    if j.exists():
+                        out.append((f"raaskann/{j.name}", paths.sanitize(j.read_text(encoding="utf-8")).encode("utf-8")))
+        return out
+
+    def _scanner_diag(self, on_done, on_error):
+        """Skannerinfo i bakgrunnen. Aldri mens den skanner, og gi opp etter 25 s (en nettverksskanner som
+        ikke svarer skal ikke henge appen)."""
+        if self._thread is not None:
+            on_done({"text": "Skanneren var i bruk – ingen skannerinfo.", "summary": "Skannerinfo: skanneren var i bruk"})
+            return
+        dev = self._wia_device or self.scanner_box.currentData() or None
+
+        def work():
+            box: dict = {}
+            t = threading.Thread(target=lambda: box.update(scanner.diagnose(dev)), daemon=True)
+            t.start()
+            t.join(25)
+            return box or {"text": "Skanneren svarte ikke innen 25 sekunder.",
+                           "summary": "Skannerinfo: skanneren svarte ikke innen 25 s"}
+        self._run_bg(work, on_done, on_error)
 
     def register_button(self):
         from . import button

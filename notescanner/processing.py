@@ -655,9 +655,9 @@ def enhance(img: np.ndarray, dpi: int = 300, mode: str = "gray", strength: int =
     ink_level = min(ink_level, 200.0)
     s = max(0, min(10, strength)) / 10.0
     x = np.arange(256, dtype=np.float32)
-    if mode != "color":
+    if mode == "bw":
         # Tynne streker blir aldri like mørke som notehodene i skannet. Gjør dem mørkere og jevne,
-        # ellers blir de grå og prikkete («kornete») etter forbedringen.
+        # ellers blir de grå og prikkete («kornete») når siden gjøres om til ren svart/hvitt.
         f = norm.astype(np.float32)
         depth = _thin_line_depth(f, dpi)
         f -= (1.2 + 0.8 * s) * np.maximum(0.0, depth - 12.0)
@@ -671,10 +671,12 @@ def enhance(img: np.ndarray, dpi: int = 300, mode: str = "gray", strength: int =
         half = 12.0
         t = np.clip((x - (c - half)) / (2 * half), 0, 1)
     else:
-        # Lineær kurve: blekkets kjerne -> svart, papir -> hvitt. Ingen gamma, så strekene ikke blir fetere.
-        black = ink_level + (s - 0.3) * 0.5 * (255.0 - ink_level)
-        black = max(0.0, black)
-        white = 248.0 - 8.0 * s
+        # Skånsom gråtone: papiret -> hvitt (også gjennomslag fra baksiden), blekket -> svart, og de myke
+        # kantene beholdes som i originalen. Strekene gjøres ikke tykkere, så noter, bjelker og fortegn
+        # ikke klumper seg sammen – det er dette som gjør gråtone lettere å lese enn svart-hvitt.
+        # Styrke flytter svartpunktet fra blekkets kjerne mot papiret: høyere = mørkere blekk.
+        white = 236.0 - 16.0 * s
+        black = ink_level + 0.6 * s * max(0.0, white - ink_level)
         t = np.clip((x - black) / max(1.0, white - black), 0, 1)
     lut = (255 * t).astype(np.uint8)
     if mode == "color" and img.ndim == 3:

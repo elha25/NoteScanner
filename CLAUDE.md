@@ -9,8 +9,10 @@ lista til venstre og lagrer ett eller alle dokumenter som separate PDF-er. UI-te
 - `NoteScanner.pyw` – oppstart (pythonw, uten konsollvindu). I den installerte versjonen er dette `NoteScanner.exe`.
 - `notescanner/__init__.py` – `__version__` (eneste sted versjonen står; release-workflowen sjekker at taggen stemmer).
 - `notescanner/paths.py` – alle mapper: data (`%LOCALAPPDATA%\NoteScanner`, eller `NOTESCANNER_HOME` i tester),
-  økt, «Lagret nylig», logg (`logg/feillogg.txt`, `skannelogg.txt`, `krasj.txt`), ressurser i exe-en
-  (`resource()` bruker `sys._MEIPASS`), og `sanitize()` som fjerner brukernavn fra tekst i feilrapporter.
+  økt, «Lagret nylig», råskann (`raw_dir()` = `raaskann/`), logg (`logg/feillogg.txt`, `skannelogg.txt`,
+  `skannerinfo-feil.txt`, `krasj.txt`), ressurser i exe-en (`resource()` bruker `sys._MEIPASS`), og `sanitize()`
+  som fjerner brukernavn, maskinnavn, MAC/UUID og IP-adresser (private alltid, andre bare i adressesammenheng –
+  versjonsnumre som 6.8.0.2 beholdes) fra tekst i feilrapporter.
 - `notescanner/app.py` – GUI (mørkt tema), én instans via QLocalServer + QLockFile, mappeovervåking.
   Tråder: ScanWorker (WIA) → ProcessThread (deskew/crop/enhance/komprimering, i rekkefølge) → OcrThread;
   SaveThread lager PDF-ene i bakgrunnen. Hovedtråden gjør bare lette ting.
@@ -29,19 +31,32 @@ lista til venstre og lagrer ett eller alle dokumenter som separate PDF-er. UI-te
   - «Lagret nylig»: `remove_saved` flytter lagrede dokumenter til `paths.archive_dir()/<ms>_<id>/`;
     `_purge_archive` sletter etter `ARCHIVE_DAYS` (14). `restore_archived` legger sidene tilbake.
   - «Skann siden på nytt» (Shift+Mellomrom): `scan_page(replace_id=…)`, køen `_scan_queue`.
+  - Råskann: `ProcessThread.work` lagrer bildet urørt med `store_raw` (JPEG 95 + .json med dpi, skanner, tider fra
+    `scanner.last_timing`, innstillinger) FØR `upscale_lowres` (under 290 dpi -> 300 dpi, Lanczos) og
+    `process_scan`. `Page.raws` = filnavn i `paths.raw_dir()`; delte sanger arver dem, Ctrl+J slår dem sammen,
+    økt og «Lagret nylig» husker dem. `_purge_raw` sletter filer eldre enn ARCHIVE_DAYS som ingen side bruker.
+    Valget `keep_raw` («Ta vare på råskann») ligger i `_opts()`.
+  - «Rapporter feil» (`report_bug`): GitHub-sak (aldri bilder) eller zip (`_bug_entries`: ferdig.png,
+    delbehandlet.jpg, info.json per side, råskann én gang). Skannerinfo hentes i bakgrunnen (`_scanner_diag`,
+    gir opp etter 25 s, aldri mens den skanner). `_scan_failed` skriver `skannerinfo-feil.txt`.
+  - 2.4.0 bytter «result_mode» bw -> gray én gang (`gray_default_v24`).
   - Ctrl+J `join_with_previous_image` limer to sider til ett bilde. CropView beskjærer når museknappen slippes.
   - *Flere valg*: skannervalg, «Koble skannerknappen», «Se etter ny versjon», automatisk oppdatering,
     «Rapporter feil». `--selftest` (brukes av release-workflowen på exe-en), `--registrer-knapp`, `--fjern-knapp`.
 - `notescanner/updater.py` – GitHub releases/latest → `Release`; laster ned `NoteScanner-Setup-x.y.z.exe`,
   sjekker SHA-256 mot `.exe.sha256` og starter Inno Setup stille etter at appen har lukket seg.
-- `notescanner/bugreport.py` – systeminfo + loggutdrag (anonymisert) → forhåndsutfylt GitHub-sak (`feil.yml`),
-  URL under 7000 tegn, eller zip i Dokumenter.
+- `notescanner/bugreport.py` – systeminfo + skannerinfo (`with_scanner`, maks 1500 tegn) + loggutdrag
+  (anonymisert) → forhåndsutfylt GitHub-sak (`feil.yml`), URL under 7000 tegn, eller zip i Dokumenter
+  (`save_zip(entries=…)` med skann: «-med-skann» i navnet, LES_MEG.txt, bilder lagres ukomprimert i zip-en).
+  Utviklerens e-post skal ikke stå i appen eller repoet.
 - `notescanner/button.py` – registrering av skannerknappen (WIA-hendelser, krever administrator).
 - `notescanner/theme.py` / `icons.py` – farger, QSS og SVG-strekikoner (QtSvg).
 - `notescanner/scanner.py` – WIA-skanning med pywin32. BMP-overføring hvis driveren støtter det (ellers PNG),
   datatype/bitdybde settes eksplisitt, oppløsningen leses tilbake (noen drivere avviser/nullstiller den) og appen
   bruker faktisk dpi. `explain()` gjør WIA-feilkoder om til norsk tekst. Tider i `last_timing` → `skannelogg.txt`.
-  COM-arbeid skjer i indre funksjoner via `_with_com`. `SCAN_IDLE` får bakgrunnstrådene til å vente mens
+  COM-arbeid skjer i indre funksjoner via `_with_com`. `diagnose()` lister alle WIA-egenskaper for enheter og
+  deler (glassplate/mater, også WIA 2.0-underdeler) med lovlige verdier – `text` til zip-fila, `summary` til
+  GitHub-saken. Feiler `Transfer`, lagres innstillingene i `last_failure`. `SCAN_IDLE` får bakgrunnstrådene til å vente mens
   skanneren går, så hodet ikke stopper opp.
 - `notescanner/processing.py` – bildebehandling:
   - `content_bbox`: blekkmaske med bakgrunnsutjevning, kantfiltre (papirkant/lokkant `_drop_side_lines`, tynne
@@ -53,8 +68,10 @@ lista til venstre og lagrer ett eller alle dokumenter som separate PDF-er. UI-te
     B) ≥ 15 mm med en midtstilt overskrift (`_centered_heading`) som ser ut som «12. Tittel» (`_numbered`) –
     sangbøker med mange korte sanger per side. B uten nummer godtas bare når siden har minst to slike.
     Blekk utenfor notebredden ignoreres. `app.resplit` + `MainWindow._resplit` deler sider i ettertid (K).
-  - `detect_skew` (Hough på notelinjer; under tre linjer = ingen rotasjon), `enhance` (gray/bw/color,
-    `_thin_line_depth`, `_color_levels`), `despeckle`. `MIN_SIDE`: bittesmå bilder går uendret gjennom.
+  - `detect_skew` (Hough på notelinjer; under tre linjer = ingen rotasjon), `enhance`, `despeckle`.
+  - `enhance` gray (standard): `_flatten` + lineær kurve, svartpunkt = blekkets kjerne + 0,6·styrke mot papiret,
+    hvitpunkt 236−16·styrke. INGEN `_thin_line_depth` i gråtone – den gjorde strekene fete og ga glorier på
+    lavoppløste skann. bw: `_thin_line_depth` + bratt kurve. color: `_color_levels`. `MIN_SIDE`: bittesmå bilder går uendret gjennom.
 - `notescanner/ocr.py` – finner tittelfeltet over første notesystem, kjører OCR, tolker tittel/stemme/komponist.
   - Motorer i rekkefølge: winrt-pakker (valgfritt) → `winocr.ps1` via Windows PowerShell 5.1 (standard) →
     Tesseract. Tomt/ugyldig svar fra PowerShell er en feil (ikke «ingen tekst»), og logges.

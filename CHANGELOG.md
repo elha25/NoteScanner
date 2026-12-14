@@ -1,5 +1,21 @@
 # Endringer
 
+## 2.4.0
+
+- **Gråtone er nå standard – og lettere å lese.** Gråtone gjør papiret hvitt og blekket svart, men beholder de
+  myke kantene fra skannet og gjør ikke strekene tykkere. Noter, bjelker og fortegn klumper seg ikke sammen, og
+  sidene ser ut som originalen – også blekt trykk og små lommebøker. Har du brukt svart-hvitt, byttes resultatet
+  til gråtone én gang når du starter 2.4.0 (du kan bytte tilbake under *Skanning*). Sider som allerede ligger i
+  lista endres ikke; bruk *Flere valg → Bruk resultat på alle sider* for å gjøre dem om.
+- **Lavoppløste skann og bilder** (under 300 dpi, f.eks. 200 dpi) skaleres opp til 300 dpi før de rettes opp og
+  forbedres. Det gir glattere streker.
+- **Råskann tas vare på i 14 dager**, slik de kom fra skanneren, så de kan sendes med en feilrapport hvis
+  beskjæring, oppdeling eller forbedring blir feil. Kan slås av under *Flere valg*.
+- **Rapporter feil** tar nå med **skannerinfo**: modell, driver, hva skanneren støtter (oppløsninger, formater,
+  glassplate/mater) og hvordan den var stilt inn hvis en skanning feilet. Nettverksadresser fjernes.
+- **Feilrapport-fil med skann:** velg å ta med siden som vises, hele dokumentet eller alle sidene. Fila får
+  råskann, ferdig side og innstillinger, og sendes direkte til utvikleren – ikke i den offentlige GitHub-saken.
+
 ## 2.3.4
 
 - **Sidefeltet til høyre ble kuttet** med større skrift eller skalering i Windows (125–150 %), og det hjalp ikke å
