@@ -207,6 +207,7 @@ Feiler en skanning, skrives feilen til `skannelogg.txt`, og hvordan skanneren va
 - `feillogg.txt` – uventede feil, og tekstlesing som feilet
 - `skannelogg.txt` – tider og innstillinger for hver skanning, og skannefeil
 - `skannerinfo-feil.txt` – hvordan skanneren var stilt inn da siste skanning feilet
+- `oppdatering.txt` – nedlasting og start av nye versjoner fra *Oppdater nå*
 - `krasj.txt` – hvis appen krasjet helt
 - `selvtest.txt` – resultatet av `NoteScanner.exe --selftest`
 

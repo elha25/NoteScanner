@@ -3553,16 +3553,25 @@ class MainWindow(QMainWindow):
         dlg.setMinimumDuration(0)
         dlg.setWindowModality(Qt.WindowModal)
         dlg.setValue(0)
-        state = {"cancel": False}
-        dlg.canceled.connect(lambda: state.update(cancel=True))
+        state = {"cancel": False, "finished": False}
+
+        def cancelled():
+            # QProgressDialog sender «canceled» også når den lukkes med close() – bare et trykk på Avbryt
+            # mens nedlastingen pågår skal telle (2.4.0 og eldre startet derfor aldri installasjonen)
+            if not state["finished"]:
+                state["cancel"] = True
+        dlg.canceled.connect(cancelled)
 
         def prog(done, total):
             if total:
                 dlg.setValue(min(99, int(100 * done / total)))
 
         def ok(path):
+            state["finished"] = True
             dlg.close()
             if state["cancel"]:
+                paths.append_log("oppdatering.txt", f"{datetime.now():%Y-%m-%d %H:%M:%S}  {APP_VERSION} -> "
+                                                    f"{rel.version}: avbrutt\n")
                 return
             # Lagre alt og lukk; installasjonen starter appen igjen når den er ferdig (økta hentes fram).
             self._flush_session()
@@ -3570,11 +3579,19 @@ class MainWindow(QMainWindow):
             try:
                 updater.launch_installer(path)
             except OSError as e:
-                QMessageBox.warning(self, "Oppdater", f"Klarte ikke å starte installasjonen:\n{e}")
+                paths.append_log("oppdatering.txt", f"{datetime.now():%Y-%m-%d %H:%M:%S}  kunne ikke starte {path}: {e}\n")
+                QMessageBox.warning(self, "Oppdater", f"Klarte ikke å starte installasjonen:\n{e}\n\nDu kan installere "
+                                    f"selv: {rel.page}")
                 return
+            paths.append_log("oppdatering.txt", f"{datetime.now():%Y-%m-%d %H:%M:%S}  {APP_VERSION} -> {rel.version}: "
+                                                f"lastet ned, installasjonen startes når appen har lukket seg\n")
+            self.status.showMessage(f"Installerer NoteScanner {rel.version} – appen lukkes og starter igjen av seg selv.")
             QApplication.instance().quit()
 
         def failed(msg):
+            state["finished"] = True
+            paths.append_log("oppdatering.txt", f"{datetime.now():%Y-%m-%d %H:%M:%S}  {APP_VERSION} -> {rel.version}: "
+                                                f"nedlasting feilet: {msg}\n")
             dlg.close()
             QMessageBox.warning(self, "Oppdater", f"Nedlastingen feilet:\n{msg}\n\nDu kan også laste ned selv fra "
                                 f"{rel.page}")

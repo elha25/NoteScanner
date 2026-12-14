@@ -233,3 +233,66 @@ def test_sanitize_keeps_version_numbers():
     from notescanner import paths
     assert paths.sanitize("PySide6 6.8.0.2, driver 1.0.0.12") == "PySide6 6.8.0.2, driver 1.0.0.12"
     assert "84.210.3.4" not in paths.sanitize("http://84.210.3.4:80/scan og IP: 84.210.3.4")
+
+
+def test_update_starts_installer_after_download(qapp, home, monkeypatch):
+    """«Oppdater nå»: når nedlastingen er ferdig, skal installasjonen startes og appen lukkes. (I 2.4.0 og eldre
+    ble det tolket som «Avbryt» at nedlastingsvinduet lukket seg, så ingenting skjedde.)"""
+    from pathlib import Path
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from notescanner import updater
+    w = _window(monkeypatch, QMessageBox.No)
+    assert _pump(qapp, lambda: w._session_ready, 20)
+    called = {}
+    monkeypatch.setattr(updater, "can_self_update", lambda: True)
+    monkeypatch.setattr(updater, "download", lambda rel, cb: (cb(50, 100), cb(100, 100), Path("Setup.exe"))[2])
+    monkeypatch.setattr(updater, "launch_installer", lambda path, pid=None: called.update(path=path))
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: called.update(quit=True)))
+    w._release = updater.Release("9.9.9", "", "https://example.invalid", "https://example.invalid/s.exe",
+                                 "https://example.invalid/s.exe.sha256", 100)
+    w.install_update()
+    assert _pump(qapp, lambda: called.get("quit"), 20), called
+    assert called["path"] == Path("Setup.exe")
+    w._session_ready = False
+    w.close()
+
+
+def test_update_cancel_does_not_install(qapp, home, monkeypatch):
+    import threading
+    from pathlib import Path
+    from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
+    from notescanner import updater
+    w = _window(monkeypatch, QMessageBox.No)
+    assert _pump(qapp, lambda: w._session_ready, 20)
+    called, go = {}, threading.Event()
+    monkeypatch.setattr(updater, "can_self_update", lambda: True)
+    monkeypatch.setattr(updater, "download", lambda rel, cb: (go.wait(10), Path("Setup.exe"))[1])
+    monkeypatch.setattr(updater, "launch_installer", lambda path, pid=None: called.update(path=path))
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: called.update(quit=True)))
+    w._release = updater.Release("9.9.9", "", "https://example.invalid", "https://example.invalid/s.exe",
+                                 "https://example.invalid/s.exe.sha256", 100)
+    w.install_update()
+    qapp.processEvents()
+    dlg = next(d for d in w.findChildren(QProgressDialog) if d.isVisible())
+    from PySide6.QtWidgets import QPushButton
+    next(b for b in dlg.findChildren(QPushButton) if b.text() == "Avbryt").click()   # Avbryt under nedlastingen
+    go.set()
+    _pump(qapp, lambda: False, 2)
+    assert "path" not in called and "quit" not in called
+    w._session_ready = False
+    w.close()
+
+
+def test_launch_installer_waits_for_app(monkeypatch, tmp_path):
+    """Windows: installasjonen startes først når appens prosess er borte (PowerShell Wait-Process)."""
+    import subprocess
+    import sys
+    from notescanner import updater
+    seen = {}
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **k: seen.update(args=args))
+    monkeypatch.setattr(updater.os.path, "exists", lambda p: True)
+    exe = tmp_path / "Ny mappe" / "NoteScanner-Setup-9.9.9.exe"
+    updater.launch_installer(exe, pid=4242)
+    script = seen["args"][-1]
+    assert "Wait-Process -Id 4242" in script and f"'{exe}'" in script and "'/SILENT'" in script

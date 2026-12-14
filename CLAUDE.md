@@ -44,7 +44,9 @@ lista til venstre og lagrer ett eller alle dokumenter som separate PDF-er. UI-te
   - *Flere valg*: skannervalg, «Koble skannerknappen», «Se etter ny versjon», automatisk oppdatering,
     «Rapporter feil». `--selftest` (brukes av release-workflowen på exe-en), `--registrer-knapp`, `--fjern-knapp`.
 - `notescanner/updater.py` – GitHub releases/latest → `Release`; laster ned `NoteScanner-Setup-x.y.z.exe`,
-  sjekker SHA-256 mot `.exe.sha256` og starter Inno Setup stille etter at appen har lukket seg.
+  sjekker SHA-256 mot `.exe.sha256` og starter Inno Setup stille når appens prosess er borte (PowerShell
+  `Wait-Process -Id <pid>`, ellers cmd + ping). OBS: `QProgressDialog.close()` sender `canceled` – derfor
+  `state["finished"]` i `install_update` (feilen gjorde at 2.4.0 og eldre aldri startet installasjonen).
 - `notescanner/bugreport.py` – systeminfo + skannerinfo (`with_scanner`, maks 1500 tegn) + loggutdrag
   (anonymisert) → forhåndsutfylt GitHub-sak (`feil.yml`), URL under 7000 tegn, eller zip i Dokumenter
   (`save_zip(entries=…)` med skann: «-med-skann» i navnet, LES_MEG.txt, bilder lagres ukomprimert i zip-en).

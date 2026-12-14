@@ -98,14 +98,30 @@ def download(rel: Release, progress=None) -> Path:
     return target
 
 
-def launch_installer(path: Path):
-    """Start installasjonen uten spørsmål, et par sekunder etter at appen har lukket seg (den holder ellers filene
-    låst). Installasjonen starter appen igjen når den er ferdig, og økta hentes fram."""
-    args = f'"{path}" /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS'
-    if sys.platform == "win32":
-        cmd = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe")
-        flags = 0x08000000 | 0x00000200          # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
-        subprocess.Popen(f'"{cmd}" /c ping -n 4 127.0.0.1 >nul & start "" {args}', creationflags=flags,
-                         close_fds=True, cwd=os.path.dirname(path))
-    else:
+def _ps_quote(s: str) -> str:
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+def launch_installer(path: Path, pid: int | None = None):
+    """Start installasjonen uten spørsmål når appen har lukket seg (den holder ellers filene låst, og Inno Setup
+    avbryter en stille installasjon mens appen fortsatt kjører). Installasjonen starter appen igjen når den er
+    ferdig, og økta hentes fram."""
+    switches = ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"]
+    if sys.platform != "win32":
         subprocess.Popen([str(path)], close_fds=True)
+        return
+    pid = pid or os.getpid()
+    flags = 0x08000000 | 0x00000200          # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    root = os.environ.get("SystemRoot", r"C:\Windows")
+    ps = os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    if os.path.exists(ps):
+        # Vent til akkurat denne prosessen er borte (maks 2 min), så litt til for filer og mutex
+        script = (f"Wait-Process -Id {int(pid)} -Timeout 120 -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; "
+                  f"Start-Process -FilePath {_ps_quote(path)} -ArgumentList {','.join(_ps_quote(a) for a in switches)}")
+        subprocess.Popen([ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+                          "-Command", script], creationflags=flags, close_fds=True, cwd=os.path.dirname(path))
+        return
+    cmd = os.path.join(root, "System32", "cmd.exe")
+    args = f'"{path}" ' + " ".join(switches)
+    subprocess.Popen(f'"{cmd}" /c ping -n 6 127.0.0.1 >nul & start "" {args}', creationflags=flags,
+                     close_fds=True, cwd=os.path.dirname(path))

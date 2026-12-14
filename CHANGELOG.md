@@ -1,5 +1,13 @@
 # Endringer
 
+## 2.4.1
+
+- **«Oppdater nå» gjorde ingenting etter nedlastingen.** Når nedlastingsvinduet lukket seg, ble det tolket som
+  at du hadde trykket *Avbryt*, så installasjonen ble aldri startet. Nå startes den, og den venter til appen
+  faktisk har lukket seg før den installerer. Har du 2.4.0 eller eldre, må du installere 2.4.1 selv én gang
+  (last ned `NoteScanner-Setup-2.4.1.exe` fra GitHub) – etter det virker *Oppdater nå*.
+- Oppdateringene skrives til `oppdatering.txt` i loggmappa.
+
 ## 2.4.0
 
 - **Gråtone er nå standard – og lettere å lese.** Gråtone gjør papiret hvitt og blekket svart, men beholder de
