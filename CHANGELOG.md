@@ -2,9 +2,9 @@
 
 ## 2.4.2
 
-- **400 dpi er tatt bort fra listen.** Canon LiDE 300 (og mange andre skannere) har ikke 400 dpi som egen
-  oppløsning, og skanner da like sakte som på 600 dpi: rundt 30 sekunder for en A4-side, mot rundt 11 på 300 dpi.
-  I gråtone ser 300 dpi like bra ut som 400. Hadde du valgt 400, brukes 300.
+- **400 dpi er tatt bort fra listen.** Canon LiDE 300 skanner like sakte på 400 dpi som på 600 dpi: rundt
+  30 sekunder for en A4-side, mot rundt 11 på 300 dpi. I gråtone ser 300 dpi like bra ut som 400. Hadde du
+  valgt 400, brukes 300.
 - Brukernavnet i skannerinfoen («PC\\bruker») fjernes nå også fra feilrapporten.
 
 ## 2.4.1
