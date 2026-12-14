@@ -178,7 +178,7 @@ Bytter du PDF-side etter at du har lagret, blir dokumentene merket som ulagret. 
 
 **Svarthet (0–10)** bestemmer hvor svart blekket blir. Standard er 4. Er trykket blekt, prøv 5–6. Endrer du tallet, oppdateres siden som vises med en gang.
 
-300 dpi er et godt utgangspunkt for noter. 600 dpi er for veldig små noter.
+300 dpi er et godt utgangspunkt for noter, og i gråtone ser det like bra ut som 400. 600 dpi er for veldig små noter. På LiDE 300 tar en A4-side rundt 11 sekunder på 300 dpi og rundt 30 på 600 dpi. (400 dpi er ikke med: LiDE 300 bruker da like lang tid som på 600.)
 
 **Skannetid:** Hver skanning skrives til `skannelogg.txt` i loggmappa (se under): total tid, oppkobling, selve skannet (hodet går), overføring og hvor lang tid hodet skal bruke etter Canons egne tall. Ifølge Canon bruker LiDE 300 1,3 ms per linje i gråtone ved 600 dpi, 2,2 ms ved 300 dpi, men 3,8 ms i farge ved 600 dpi. Farge i 600 dpi er altså rundt tre ganger så tregt som gråtone.
 

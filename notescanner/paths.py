@@ -80,6 +80,7 @@ def sanitize(text: str) -> str:
     user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
     if len(user) > 2:
         out = out.replace(f"\\{user}\\", "\\%USERNAME%\\").replace(f"/{user}/", "/%USERNAME%/")
+        out = re.sub(r"(?i)\\" + re.escape(user) + r"(?![\w.-])", r"\\%USERNAME%", out)   # «PC\\bruker» i WIA
     # nettverksskannere oppgir adresser – de hører ikke hjemme i en offentlig sak
     out = _MAC_RE.sub("xx:xx:xx:xx:xx:xx", out)
     out = _UUID_RE.sub(r"\1xxxxxxxxxxxx", out)          # WSD-adresser har ofte MAC-adressen bakerst

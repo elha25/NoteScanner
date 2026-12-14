@@ -1363,9 +1363,13 @@ class MainWindow(QMainWindow):
         g4.setHorizontalSpacing(10)
         g4.setVerticalSpacing(8)
         self.dpi = QComboBox()
-        for d, t in ((150, "150 dpi – utkast"), (200, "200 dpi"), (300, "300 dpi – anbefalt"), (400, "400 dpi"),
-                     (600, "600 dpi – små noter")):
+        # 400 dpi er tatt bort (2.4.2): skannere som Canon LiDE 300 har ikke 400 som egen oppløsning og bruker da
+        # like lang tid som på 600 dpi (ca. 30 s for A4 mot 11 s på 300), uten at gråtone blir synlig bedre enn 300.
+        for d, t in ((150, "150 dpi – utkast"), (200, "200 dpi"), (300, "300 dpi – anbefalt"),
+                     (600, "600 dpi – små noter (tregere)")):
             self.dpi.addItem(t, d)
+        self.dpi.setToolTip("300 dpi holder for vanlige noter i gråtone. 600 dpi er for svært små noter og tar "
+                            "omtrent tre ganger så lang tid.")
         self.area = QComboBox()
         for key, text, _ in AREAS:
             self.area.addItem(text, key)
@@ -1681,7 +1685,7 @@ class MainWindow(QMainWindow):
         self.outdir.setText(str(s.value("outdir", str(paths.documents_dir() / "Noter")) or ""))
         self.watchdir.setText(str(s.value("watchdir", "") or ""))
         i = self.dpi.findData(self._num("dpi", 300, int))
-        self.dpi.setCurrentIndex(i if i >= 0 else 2)
+        self.dpi.setCurrentIndex(i if i >= 0 else self.dpi.findData(300))   # f.eks. 400 fra før 2.4.2 -> 300
         mode = s.value("result_mode")
         if mode not in ("gray", "bw", "color"):   # innstillinger fra versjon 1
             old_mode, old_enh = self._num("mode", 0, int), self._num("enhance_mode", 0, int)

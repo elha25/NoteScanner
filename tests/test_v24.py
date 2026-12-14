@@ -296,3 +296,23 @@ def test_launch_installer_waits_for_app(monkeypatch, tmp_path):
     updater.launch_installer(exe, pid=4242)
     script = seen["args"][-1]
     assert "Wait-Process -Id 4242" in script and f"'{exe}'" in script and "'/SILENT'" in script
+
+
+def test_saved_400_dpi_becomes_300(qapp, home, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from notescanner import app as A
+    s = A._make_settings()
+    s.setValue("dpi", 400)
+    s.sync()
+    w = _window(monkeypatch, QMessageBox.No)
+    assert w.dpi.currentData() == 300 and w.dpi.findData(400) < 0
+    w._session_ready = False
+    w.close()
+
+
+def test_sanitize_wia_user_name(monkeypatch):
+    from notescanner import paths
+    monkeypatch.setenv("USERNAME", "kari")
+    monkeypatch.setenv("COMPUTERNAME", "DESKTOP-AB12")
+    out = paths.sanitize(r"User Name: DESKTOP-AB12\kari  \karianne")
+    assert "kari " not in out and "DESKTOP-AB12" not in out and r"\karianne" in out
